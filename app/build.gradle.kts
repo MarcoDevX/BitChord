@@ -65,6 +65,28 @@ val addonAuthServer: String = (
         ?: "https://bitchord-auth.kushagrasingh.in"
     ).trim().trimEnd('/')
 
+/*
+ * Spotify App Remote credentials.
+ *
+ * These are optional fields for the Proof of Concept integration. They can be
+ * set via local.properties or environment variables:
+ * - SPOTIFY_CLIENT_ID: The Spotify application's Client ID from the Dashboard
+ * - SPOTIFY_REDIRECT_URI: The redirect URI configured in Spotify's app settings
+ *
+ * For development/PoC, the SDK will prompt the user to authorize via the
+ * app's built-in auth flow if not set.
+ */
+val spotifyClientId: String = (
+    localProps.getProperty("SPOTIFY_CLIENT_ID")
+        ?: System.getenv("SPOTIFY_CLIENT_ID")
+        ?: ""
+    ).trim()
+val spotifyRedirectUri: String = (
+    localProps.getProperty("SPOTIFY_REDIRECT_URI")
+        ?: System.getenv("SPOTIFY_REDIRECT_URI")
+        ?: "http://com.music.bitchord/callback"
+    ).trim()
+
 // See the root build.gradle.kts: one version for the phone and its watch app.
 val betaSuffix = rootProject.extra["bitchordBetaSuffix"] as String
 
@@ -109,6 +131,25 @@ android {
         // the same GitHub release, told apart by file name. See
         // AppUpdateChecker.apkAssetUrl.
         buildConfigField("String", "UPDATE_APK_PREFIX", "\"BitChord-\"")
+
+        // Spotify App Remote BuildConfig fields
+        buildConfigField(
+            "String",
+            "SPOTIFY_CLIENT_ID",
+            "\"${spotifyClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        )
+        buildConfigField(
+            "String",
+            "SPOTIFY_REDIRECT_URI",
+            "\"${spotifyRedirectUri.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        )
+        // Spotify PoC debug flag - only visible in debug builds
+        buildConfigField("boolean", "SHOW_SPOTIFY_DEBUG_SCREEN", "true")
+
+        // Manifest placeholders for Spotify auth library redirect URI
+        // Default redirect URI: http://com.music.bitchord/callback
+        manifestPlaceholders["redirectSchemeName"] = "http"
+        manifestPlaceholders["redirectHostName"] = "com.music.bitchord"
     }
 
     splits {
@@ -448,6 +489,15 @@ dependencies {
     // turn into a real stream — see [com.music.bitchord.playback.cast.CastPlayback].
     implementation("com.google.android.gms:play-services-cast-framework:22.2.0")
     implementation("androidx.mediarouter:mediarouter:1.8.1")
+
+    // ---- Spotify App Remote (PoC): Playback control integration ----
+    // Using official AAR from Spotify SDK release v0.8.0-appremote_v2.1.0-auth
+    // Downloaded from: https://raw.githubusercontent.com/spotify/android-sdk/v0.8.0-appremote_v2.1.0-auth/app-remote-lib/spotify-app-remote-release-0.8.0.aar
+    implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
+    // Auth library for OAuth flow (from Maven Central)
+    implementation("com.spotify.android:auth:2.1.0")
+    // Gson is required by Spotify App Remote SDK for JSON serialization
+    implementation("com.google.code.gson:gson:2.10.1")
 
     // ---- The watch app (wearos/): Data Layer state out, commands in ----
     // See com.music.bitchord.wear.WearBridge. Rides on the Play services base
