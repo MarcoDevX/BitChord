@@ -3189,8 +3189,6 @@ private fun BitChordApp(
                                 onOpenLogin = { showSpotifyLogin = true },
                                 onOpenTokenSetup = { showSpotifyCanvasAuth = true },
                                 contentPadding = listPadding,
-                                listState = replayListState,
-                                landingPage = replayLandingPage,
                             )
                         } else if (pageRoute == AppRoute.SpotifyRemoteDebug) {
                             SpotifyRemoteDebugScreen(
@@ -4005,6 +4003,7 @@ private fun BitChordApp(
                 FrostedTopBar(
                     title = when (route) {
                         AppRoute.Spotify -> stringResource(R.string.spotify)
+                        AppRoute.SpotifyRemoteDebug -> stringResource(R.string.spotify_remote_debug_title)
                         AppRoute.Downloads -> stringResource(R.string.downloads)
                         AppRoute.Discord -> "Discord"
                         AppRoute.History -> stringResource(R.string.history)

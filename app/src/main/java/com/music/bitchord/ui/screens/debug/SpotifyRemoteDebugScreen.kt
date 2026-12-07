@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.weight
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -216,38 +216,26 @@ private fun PlayerStateCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Botón Play
-                TextButton(
-                    onClick = onPlay,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.spotify_remote_play))
-                }
-
-                // Botón Pause / Play toggle
-                TextButton(
-                    onClick = onToggle,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (isPlaying) stringResource(R.string.spotify_remote_pause) else stringResource(R.string.spotify_remote_play))
-                }
-
                 // Botón Previous
-                TextButton(
-                    onClick = onPrevious,
-                    modifier = Modifier.weight(1f)
-                ) {
+                TextButton(onClick = onPrevious) {
                     Text(stringResource(R.string.spotify_remote_prev))
                 }
-
+                Spacer(modifier = Modifier.width(8.dp))
+                // Botón Play
+                TextButton(onClick = onPlay) {
+                    Text(stringResource(R.string.spotify_remote_play))
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                // Botón Pause / Play toggle
+                TextButton(onClick = onToggle) {
+                    Text(if (isPlaying) stringResource(R.string.spotify_remote_pause) else stringResource(R.string.spotify_remote_play))
+                }
+                Spacer(modifier = Modifier.width(8.dp))
                 // Botón Next
-                TextButton(
-                    onClick = onNext,
-                    modifier = Modifier.weight(1f)
-                ) {
+                TextButton(onClick = onNext) {
                     Text(stringResource(R.string.spotify_remote_next))
                 }
             }
