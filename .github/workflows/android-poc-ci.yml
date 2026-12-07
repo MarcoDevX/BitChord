@@ -50,6 +50,7 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:assembleDevDebug \
             -Pbitchord.bundleWear=false \
+            -Pbitchord.targetAbi=arm64-v8a \
             -Pkotlin.compiler.execution.strategy=in-process \
             --no-daemon \
             --max-workers=2 \
@@ -57,11 +58,54 @@ jobs:
             --stacktrace \
             -Dorg.gradle.parallel=false
 
-      - name: Upload APK
+      - name: Find and verify devDebug APK
+        id: apk
+        run: |
+          set -euo pipefail
+          echo "=== Searching for devDebug APK ==="
+          APK_PATH=$(find app/build/outputs/apk -name "*dev*debug*.apk" -type f | head -1)
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo "✗ No devDebug APK found"
+            find app/build/outputs -name "*.apk" -type f
+            exit 1
+          fi
+          echo "Found APK: $APK_PATH"
+          echo "apk_path=$APK_PATH" >> $GITHUB_OUTPUT
+
+          # Verify it's a valid APK
+          echo "=== APK structure verification ==="
+          unzip -t "$APK_PATH" >/dev/null 2>&1 && echo "✓ Valid APK structure" || { echo "✗ Invalid APK structure"; exit 1; }
+
+          # Check architecture - verify arm64-v8a native libraries
+          echo "=== Architecture verification ==="
+          ARCH_LIBS=$(unzip -l "$APK_PATH" | grep -E "lib/(arm64-v8a|armeabi-v7a|x86|x86_64)/" | awk '{print $4}' | sort -u)
+          echo "Native libraries found:"
+          echo "$ARCH_LIBS"
+
+          # When targetAbi=arm64-v8a is set, ONLY arm64-v8a should be present
+          if echo "$ARCH_LIBS" | grep -q "lib/arm64-v8a/"; then
+            echo "✓ arm64-v8a libraries present"
+          else
+              echo "✗ arm64-v8a libraries NOT found"
+              exit 1
+          fi
+
+          # Check for unwanted ABIs when single ABI mode is requested
+          if echo "$ARCH_LIBS" | grep -qE "lib/(armeabi-v7a|x86|x86_64)/"; then
+            echo "✗ Unwanted ABI libraries found (expected only arm64-v8a with -Pbitchord.targetAbi=arm64-v8a)"
+            exit 1
+          else
+            echo "✓ No unwanted ABI libraries (arm64-v8a only)"
+          fi
+
+          APK_NAME=$(basename "$APK_PATH")
+          echo "apk_name=$APK_NAME" >> $GITHUB_OUTPUT
+
+      - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: BitChord-devDebug-${{ github.run_number }}
-          path: app/build/outputs/apk/dev/debug/*.apk
+          name: BitChord-devDebug-arm64-v8a-${{ github.run_number }}
+          path: ${{ steps.apk.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 7
 

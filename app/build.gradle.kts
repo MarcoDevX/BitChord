@@ -84,7 +84,7 @@ val spotifyClientId: String = (
 val spotifyRedirectUri: String = (
     localProps.getProperty("SPOTIFY_REDIRECT_URI")
         ?: System.getenv("SPOTIFY_REDIRECT_URI")
-        ?: "http://com.music.bitchord/callback"
+        ?: "bitchord://spotify-callback"
     ).trim()
 
 // See the root build.gradle.kts: one version for the phone and its watch app.
@@ -143,21 +143,31 @@ android {
             "SPOTIFY_REDIRECT_URI",
             "\"${spotifyRedirectUri.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
         )
-        // Spotify PoC debug flag - only visible in debug builds
-        buildConfigField("boolean", "SHOW_SPOTIFY_DEBUG_SCREEN", "true")
-
         // Manifest placeholders for Spotify auth library redirect URI
-        // Default redirect URI: http://com.music.bitchord/callback
-        manifestPlaceholders["redirectSchemeName"] = "http"
-        manifestPlaceholders["redirectHostName"] = "com.music.bitchord"
+        // Custom redirect URI: bitchord://spotify-callback
+        manifestPlaceholders["redirectSchemeName"] = "bitchord"
+        manifestPlaceholders["redirectHostName"] = "spotify-callback"
     }
 
+    /*
+     * Conditional ABI splitting for Spotify Remote Debug on Samsung Galaxy A06.
+     * Use -Pbitchord.targetAbi=arm64-v8a to generate single ABI APK.
+     * Otherwise, generates universal APK with all ABIs plus individual APK splits.
+     */
+    val targetAbi: String? = providers.gradleProperty("bitchord.targetAbi").orNull
     splits {
         abi {
             isEnable = true
             reset()
-            include("armeabi-v7a", "arm64-v8a", "x86_64")
-            isUniversalApk = true
+            if (targetAbi != null) {
+                // Single ABI mode: generate only the specified ABI APK
+                include(targetAbi)
+                isUniversalApk = false
+            } else {
+                // Default: all ABIs + universal APK
+                include("armeabi-v7a", "arm64-v8a", "x86_64")
+                isUniversalApk = true
+            }
         }
     }
 
@@ -212,11 +222,15 @@ android {
     buildTypes {
         debug {
             if (betaSuffix.isNotEmpty()) versionNameSuffix = "-$betaSuffix"
+            // Spotify PoC debug flag - only enabled in debug builds
+            buildConfigField("boolean", "SHOW_SPOTIFY_DEBUG_SCREEN", "true")
         }
         release {
             // Carried here too — see [betaSuffix]. A sideloaded beta is a
             // release build, and it is the one that most needs the marker.
             if (betaSuffix.isNotEmpty()) versionNameSuffix = "-$betaSuffix"
+            // Spotify PoC debug flag - disabled in release builds
+            buildConfigField("boolean", "SHOW_SPOTIFY_DEBUG_SCREEN", "false")
             /*
              * On for what it does to speed, not size. Compose is written to be
              * run through R8 — without it every composable keeps the debug-era
@@ -253,6 +267,8 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".benchmark"
             matchingFallbacks += listOf("release")
+            // Spotify PoC debug flag - disabled in benchmark builds
+            buildConfigField("boolean", "SHOW_SPOTIFY_DEBUG_SCREEN", "false")
         }
     }
     compileOptions {

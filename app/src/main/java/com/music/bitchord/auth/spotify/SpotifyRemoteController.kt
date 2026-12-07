@@ -43,6 +43,7 @@ import com.spotify.protocol.types.Track
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import com.music.bitchord.BuildConfig
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Controlador para la integración con Spotify App Remote SDK.
@@ -94,6 +95,11 @@ class SpotifyRemoteController(
     // Suscripción para estado del reproductor - se almacena para cancelar correctamente
     private var playerStateSubscription: Subscription<PlayerState>? = null
 
+    // Generación de conexión para invalidar callbacks tardíos tras disconnect()
+    // Cada llamada a connect() incrementa el contador; disconnect() lo incrementa también.
+    // Los callbacks (onConnected/onFailure) comparan su generación capturada con la actual.
+    private val connectionGeneration = AtomicLong(0)
+
     /**
      * Conecta con la app de Spotify.
      * Requiere que la app de Spotify esté instalada en el dispositivo.
@@ -105,10 +111,20 @@ class SpotifyRemoteController(
             return
         }
 
+        // Incrementar generación para invalidar cualquier intento previo
+        val currentGeneration = connectionGeneration.incrementAndGet()
+
         val connectionParams = createConnectionParams(clientId, redirectUri)
 
         SpotifyAppRemote.connect(context, connectionParams, object : Connector.ConnectionListener {
             override fun onConnected(appRemote: SpotifyAppRemote) {
+                // Verificar si este intento de conexión sigue siendo válido
+                if (connectionGeneration.get() != currentGeneration) {
+                    Log.w(TAG, "onConnected: intento de conexión obsoleto (gen=$currentGeneration, actual=${connectionGeneration.get()}), desconectando inmediatamente")
+                    SpotifyAppRemote.disconnect(appRemote)
+                    return
+                }
+
                 remote = appRemote
                 playerApi = appRemote.getPlayerApi()
                 userApi = appRemote.getUserApi()
@@ -117,13 +133,19 @@ class SpotifyRemoteController(
                 connectApi = appRemote.getConnectApi()
 
                 _isConnected.value = true
-                Log.i(TAG, "Conexión establecida con Spotify")
+                Log.i(TAG, "Conexión establecida con Spotify (gen=$currentGeneration)")
 
                 // Suscribirse a cambios de PlayerState
                 subscribeToPlayerState()
             }
 
             override fun onFailure(throwable: Throwable) {
+                // Verificar si este intento de conexión sigue siendo válido
+                if (connectionGeneration.get() != currentGeneration) {
+                    Log.w(TAG, "onFailure: intento de conexión obsoleto (gen=$currentGeneration, actual=${connectionGeneration.get()}), ignorando")
+                    return
+                }
+
                 Log.e(TAG, "Error al conectar con Spotify: ${throwable.message}", throwable)
                 _isConnected.value = false
             }
@@ -133,8 +155,12 @@ class SpotifyRemoteController(
     /**
      * Desconecta de la app de Spotify.
      * Libera recursos y cancela suscripciones.
+     * Invalida cualquier intento de conexión pendiente incrementando la generación.
      */
     fun disconnect() {
+        // Incrementar generación para invalidar callbacks pendientes (onConnected/onFailure)
+        connectionGeneration.incrementAndGet()
+
         // Cancelar la suscripción del PlayerState para evitar memory leaks
         playerStateSubscription?.cancel()
         playerStateSubscription = null

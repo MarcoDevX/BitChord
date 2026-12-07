@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -29,19 +30,24 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.music.bitchord.R
 import com.music.bitchord.auth.spotify.SpotifyRemoteController
-import com.music.bitchord.ui.icons.SfIcons
 import com.music.bitchord.BuildConfig
+import com.music.bitchord.ui.icons.SfIcons
 import com.spotify.protocol.types.Track
 
 private val GAP = 8.dp
@@ -55,6 +61,7 @@ private val GAP = 8.dp
 @Composable
 fun SpotifyRemoteDebugScreen(
     controller: SpotifyRemoteController,
+    lifecycleOwner: LifecycleOwner,
     onNavigateUp: () -> Unit
 ) {
     // Verificación correcta del modo debug
@@ -68,15 +75,22 @@ fun SpotifyRemoteDebugScreen(
     val currentTrack by controller.currentTrack.collectAsStateWithLifecycle()
     val playerState by controller.playerState.collectAsStateWithLifecycle()
 
+    // Lifecycle cleanup: disconnect when leaving the screen
+    DisposableEffect(controller) {
+        onDispose {
+            controller.disconnect()
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Spotify Remote Debug") },
+                title = { Text(stringResource(R.string.spotify_remote_debug_title)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateUp) {
                         Icon(
                             imageVector = SfIcons.ArrowBack,
-                            contentDescription = "Back"
+                            contentDescription = stringResource(R.string.back)
                         )
                     }
                 },
@@ -91,7 +105,7 @@ fun SpotifyRemoteDebugScreen(
             // Estado de conexión
             ConnectionStatusCard(
                 isConnected = isConnected,
-                onConnect = { /* Conexión automática en el controlador */ },
+                onConnect = { controller.connect(lifecycleOwner) },
                 onDisconnect = { controller.disconnect() }
             )
 
@@ -147,12 +161,12 @@ private fun ConnectionStatusCard(
             modifier = Modifier.padding(16.dp)
         ) {
             Text(
-                text = "Estado de Conexión",
+                text = stringResource(R.string.spotify_remote_connection_status),
                 style = MaterialTheme.typography.titleMedium
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (isConnected) "Conectado a Spotify" else "Desconectado",
+                text = if (isConnected) stringResource(R.string.spotify_remote_connected) else stringResource(R.string.spotify_remote_disconnected),
                 color = if (isConnected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -167,7 +181,7 @@ private fun ConnectionStatusCard(
                         else MaterialTheme.colorScheme.primary
                     )
                 ) {
-                    Text(if (isConnected) "Desconectar" else "Conectar")
+                    Text(if (isConnected) stringResource(R.string.spotify_remote_disconnect) else stringResource(R.string.spotify_remote_connect))
                 }
             }
         }
@@ -186,14 +200,14 @@ private fun PlayerStateCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = "Controles de Reproducción",
+                text = stringResource(R.string.spotify_remote_player_controls),
                 style = MaterialTheme.typography.titleMedium
             )
             Spacer(modifier = Modifier.height(8.dp))
 
             // Estado del reproductor
             Text(
-                text = if (isPlaying) "Reproduciendo" else "Pausado",
+                text = if (isPlaying) stringResource(R.string.spotify_remote_playing) else stringResource(R.string.spotify_remote_paused),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -210,7 +224,7 @@ private fun PlayerStateCard(
                     onClick = onPlay,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Play")
+                    Text(stringResource(R.string.spotify_remote_play))
                 }
 
                 // Botón Pause / Play toggle
@@ -218,7 +232,7 @@ private fun PlayerStateCard(
                     onClick = onToggle,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (isPlaying) "Pause" else "Play")
+                    Text(if (isPlaying) stringResource(R.string.spotify_remote_pause) else stringResource(R.string.spotify_remote_play))
                 }
 
                 // Botón Previous
@@ -226,7 +240,7 @@ private fun PlayerStateCard(
                     onClick = onPrevious,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Prev")
+                    Text(stringResource(R.string.spotify_remote_prev))
                 }
 
                 // Botón Next
@@ -234,27 +248,10 @@ private fun PlayerStateCard(
                     onClick = onNext,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Next")
+                    Text(stringResource(R.string.spotify_remote_next))
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TextButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    Button(
-        onClick = onClick,
-        modifier = modifier,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        )
-    ) {
-        content()
     }
 }
 
@@ -266,7 +263,7 @@ private fun CurrentTrackCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = "Pista Actual",
+                text = stringResource(R.string.spotify_remote_current_track),
                 style = MaterialTheme.typography.titleMedium
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -284,11 +281,11 @@ private fun CurrentTrackCard(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(onClick = onClear) {
-                    Text("Limpiar Credenciales")
+                    Text(stringResource(R.string.spotify_remote_clear_credentials))
                 }
             } else {
                 Text(
-                    text = "No hay pista seleccionada",
+                    text = stringResource(R.string.spotify_remote_no_track_selected),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -306,13 +303,13 @@ private fun AdvancedControlsCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = "Controles Avanzados",
+                text = stringResource(R.string.spotify_remote_advanced_controls),
                 style = MaterialTheme.typography.titleMedium
             )
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Opciones de debug para Spotify App Remote",
+                text = stringResource(R.string.spotify_remote_advanced_controls_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -324,7 +321,7 @@ private fun AdvancedControlsCard(
                     controller.getPlayerState()
                 }
             ) {
-                Text("Refrescar Estado")
+                Text(stringResource(R.string.spotify_remote_refresh_state))
             }
         }
     }
