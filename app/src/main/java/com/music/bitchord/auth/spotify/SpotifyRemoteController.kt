@@ -79,6 +79,12 @@ class SpotifyRemoteController(
     private var _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected
 
+    private var _isConnecting = MutableStateFlow(false)
+    val isConnecting: StateFlow<Boolean> = _isConnecting
+
+    private var _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage
+
     private var _currentTrack = MutableStateFlow<Track?>(null)
     val currentTrack: StateFlow<Track?> = _currentTrack
 
@@ -111,8 +117,28 @@ class SpotifyRemoteController(
             return
         }
 
+        // Validar que el Client ID no esté vacío
+        if (clientId.isBlank()) {
+            val errorMsg = "Spotify Client ID no configurado. Agrega SPOTIFY_CLIENT_ID en local.properties o variable de entorno."
+            Log.e(TAG, errorMsg)
+            _errorMessage.value = "Client ID not configured"
+            return
+        }
+
+        // Validar que el redirect URI no esté vacío
+        if (redirectUri.isBlank()) {
+            val errorMsg = "Spotify Redirect URI no configurado."
+            Log.e(TAG, errorMsg)
+            _errorMessage.value = "Redirect URI not configured"
+            return
+        }
+
+        // Limpiar error anterior antes de intentar conectar
+        _errorMessage.value = null
+
         // Incrementar generación para invalidar cualquier intento previo
         val currentGeneration = connectionGeneration.incrementAndGet()
+        _isConnecting.value = true
 
         val connectionParams = createConnectionParams(clientId, redirectUri)
 
@@ -133,6 +159,8 @@ class SpotifyRemoteController(
                 connectApi = appRemote.getConnectApi()
 
                 _isConnected.value = true
+                _isConnecting.value = false
+                _errorMessage.value = null
                 Log.i(TAG, "Conexión establecida con Spotify (gen=$currentGeneration)")
 
                 // Suscribirse a cambios de PlayerState
@@ -146,8 +174,11 @@ class SpotifyRemoteController(
                     return
                 }
 
-                Log.e(TAG, "Error al conectar con Spotify: ${throwable.message}", throwable)
+                val errorMsg = throwable.message ?: "Error desconocido"
+                Log.e(TAG, "Error al conectar con Spotify: $errorMsg", throwable)
                 _isConnected.value = false
+                _isConnecting.value = false
+                _errorMessage.value = errorMsg
             }
         })
     }
@@ -175,6 +206,8 @@ class SpotifyRemoteController(
         remote = null
 
         _isConnected.value = false
+        _isConnecting.value = false
+        _errorMessage.value = null
         _currentTrack.value = null
         _playerState.value = null
 

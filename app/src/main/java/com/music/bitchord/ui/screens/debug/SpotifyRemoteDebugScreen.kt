@@ -72,6 +72,8 @@ fun SpotifyRemoteDebugScreen(
     }
 
     val isConnected by controller.isConnected.collectAsStateWithLifecycle()
+    val isConnecting by controller.isConnecting.collectAsStateWithLifecycle()
+    val errorMessage by controller.errorMessage.collectAsStateWithLifecycle()
     val currentTrack by controller.currentTrack.collectAsStateWithLifecycle()
     val playerState by controller.playerState.collectAsStateWithLifecycle()
 
@@ -105,6 +107,8 @@ fun SpotifyRemoteDebugScreen(
             // Estado de conexión
             ConnectionStatusCard(
                 isConnected = isConnected,
+                isConnecting = isConnecting,
+                errorMessage = errorMessage,
                 onConnect = { controller.connect(lifecycleOwner) },
                 onDisconnect = { controller.disconnect() }
             )
@@ -142,6 +146,8 @@ fun SpotifyRemoteDebugScreen(
 @Composable
 private fun ConnectionStatusCard(
     isConnected: Boolean,
+    isConnecting: Boolean,
+    errorMessage: String?,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit
 ) {
@@ -165,23 +171,59 @@ private fun ConnectionStatusCard(
                 style = MaterialTheme.typography.titleMedium
             )
             Spacer(modifier = Modifier.height(4.dp))
+
+            // Estado de conexión con detalles
             Text(
-                text = if (isConnected) stringResource(R.string.spotify_remote_connected) else stringResource(R.string.spotify_remote_disconnected),
-                color = if (isConnected) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant
+                text = when {
+                    isConnecting -> stringResource(R.string.spotify_remote_connecting)
+                    isConnected -> stringResource(R.string.spotify_remote_connected)
+                    else -> stringResource(R.string.spotify_remote_disconnected)
+                },
+                color = when {
+                    isConnecting -> MaterialTheme.colorScheme.onPrimaryContainer
+                    isConnected -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
+
+            // Mostrar mensaje de error si existe
+            if (errorMessage != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2
+                )
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = { if (!isConnected) onConnect() else onDisconnect() },
+                    onClick = { if (!isConnected && !isConnecting) onConnect() else onDisconnect() },
+                    enabled = !isConnecting,
                     colors = buttonColors ?: ButtonDefaults.buttonColors(
                         containerColor = if (isConnected) MaterialTheme.colorScheme.secondaryContainer
                         else MaterialTheme.colorScheme.primary
                     )
                 ) {
-                    Text(if (isConnected) stringResource(R.string.spotify_remote_disconnect) else stringResource(R.string.spotify_remote_connect))
+                    Text(when {
+                        isConnecting -> stringResource(R.string.spotify_remote_connecting)
+                        isConnected -> stringResource(R.string.spotify_remote_disconnect)
+                        else -> stringResource(R.string.spotify_remote_connect)
+                    })
+                }
+
+                // Cancel button: only visible when connecting
+                if (isConnecting) {
+                    TextButton(
+                        onClick = { onDisconnect() },
+                        enabled = isConnecting
+                    ) {
+                        Text(stringResource(R.string.cancel))
+                    }
                 }
             }
         }

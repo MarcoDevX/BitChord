@@ -141,6 +141,7 @@
     <string name="spotify_remote_connection_status">Connection Status</string>
     <string name="spotify_remote_connected">Connected to Spotify</string>
     <string name="spotify_remote_disconnected">Disconnected</string>
+    <string name="spotify_remote_connecting">Connecting...</string>
     <string name="spotify_remote_connect">Connect</string>
     <string name="spotify_remote_disconnect">Disconnect</string>
     <string name="spotify_remote_player_controls">Player Controls</string>
