@@ -46,7 +46,16 @@ jobs:
             "ndk;27.0.12077973"
 
       - name: Build phone APK only
+        env:
+          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
         run: |
+          set -euo pipefail
+
+          if [ -z "${SPOTIFY_CLIENT_ID:-}" ]; then
+            echo "::error::Missing GitHub Actions secret SPOTIFY_CLIENT_ID"
+            exit 1
+          fi
+
           chmod +x ./gradlew
           ./gradlew :app:assembleDevDebug \
             -Pbitchord.bundleWear=false \
@@ -100,6 +109,36 @@ jobs:
 
           APK_NAME=$(basename "$APK_PATH")
           echo "apk_name=$APK_NAME" >> $GITHUB_OUTPUT
+
+          # Extract signing certificate SHA1
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner not found"
+            exit 1
+          fi
+
+          CERT_INFO="$("$APKSIGNER" verify --print-certs "$APK_PATH")"
+
+          SPOTIFY_SHA1=$(printf '%s\n' "$CERT_INFO" |
+            sed -nE 's/.*certificate SHA-1 digest: ([0-9A-Fa-f:]+).*/\1/p' |
+            head -n1)
+
+          if [ -z "$SPOTIFY_SHA1" ]; then
+            echo "::error::Could not extract APK signing certificate SHA1"
+            exit 1
+          fi
+
+          echo "spotify_sha1=$SPOTIFY_SHA1" >> "$GITHUB_OUTPUT"
+
+          # Add summary
+          {
+            echo "## Spotify App Remote configuration"
+            echo "- Android package: com.dev.bitchord"
+            echo "- Redirect URI: bitchord://spotify-callback"
+            echo "- Signing certificate SHA1: \`$SPOTIFY_SHA1\`"
+            echo "- APK: \`$APK_NAME\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload verified APK
         uses: actions/upload-artifact@v4
