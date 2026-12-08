@@ -33,7 +33,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,13 +75,6 @@ fun SpotifyRemoteDebugScreen(
     val errorMessage by controller.errorMessage.collectAsStateWithLifecycle()
     val currentTrack by controller.currentTrack.collectAsStateWithLifecycle()
     val playerState by controller.playerState.collectAsStateWithLifecycle()
-
-    // Lifecycle cleanup: disconnect when leaving the screen
-    DisposableEffect(controller) {
-        onDispose {
-            controller.disconnect()
-        }
-    }
 
     Scaffold(
         topBar = {

@@ -275,6 +275,10 @@ fun Song.toSongBundle(): Bundle = bundleOf(
     "isExplicit" to (isExplicit ?: false),
     "queueTier" to queueTier.name,
     "queueEntryId" to queueEntryId,
+    // Spotify identity fields - must be preserved for Spotify playback routing
+    "spotifyUri" to spotifyUri,
+    "spotifyContextUri" to spotifyContextUri,
+    "spotifyContextIndex" to spotifyContextIndex,
     // `bundleOf` has no overload for a list of strings, so the two halves of
     // the credits go in afterwards.
 ).apply {
@@ -310,6 +314,10 @@ fun songFromBundle(b: Bundle): Song {
         isExplicit = if (b.containsKey("isExplicit")) b.getBoolean("isExplicit") else null,
         queueTier = queueTier,
         queueEntryId = b.getString("queueEntryId"),
+        // Spotify identity fields - must be preserved for Spotify playback routing
+        spotifyUri = b.getString("spotifyUri"),
+        spotifyContextUri = b.getString("spotifyContextUri"),
+        spotifyContextIndex = b.getInt("spotifyContextIndex")?.takeIf { it >= 0 },
     )
 }
 
@@ -594,6 +602,10 @@ fun MediaItem.toSong() = Song(
     playbackSourceId = mediaMetadata.extras?.getString(EXTRA_PLAYBACK_SOURCE_ID),
     localUri = mediaMetadata.extras?.getString(EXTRA_LOCAL_URI),
     localPath = mediaMetadata.extras?.getString(EXTRA_LOCAL_PATH),
+    // Spotify identity fields - must be preserved for Spotify playback routing
+    spotifyUri = mediaMetadata.extras?.getString(EXTRA_SPOTIFY_URI),
+    spotifyContextUri = mediaMetadata.extras?.getString(EXTRA_SPOTIFY_CONTEXT_URI),
+    spotifyContextIndex = mediaMetadata.extras?.getInt(EXTRA_SPOTIFY_CONTEXT_INDEX, -1)?.takeIf { it >= 0 },
 )
 
 internal val mediaItemTiers = java.util.Collections.synchronizedMap(java.util.WeakHashMap<MediaItem, QueueTier>())
@@ -658,6 +670,11 @@ private const val EXTRA_RADIO_NAME = "bitchord.radioName"
 private const val EXTRA_PLAYBACK_SOURCE = "bitchord.playbackSource"
 private const val EXTRA_PLAYBACK_SOURCE_TYPE = "bitchord.playbackSourceType"
 private const val EXTRA_PLAYBACK_SOURCE_ID = "bitchord.playbackSourceId"
+
+/** Spotify identity fields - must be preserved for Spotify playback routing */
+private const val EXTRA_SPOTIFY_URI = "bitchord.spotifyUri"
+private const val EXTRA_SPOTIFY_CONTEXT_URI = "bitchord.spotifyContextUri"
+private const val EXTRA_SPOTIFY_CONTEXT_INDEX = "bitchord.spotifyContextIndex"
 
 /**
  * The artist and album pages this track hangs under, when they are known.
@@ -881,7 +898,8 @@ fun Song.toMediaItem(): MediaItem {
                     artistId != null || albumId != null || setVideoId != null ||
                     isExplicit != null || isVideo || isVideoOrigin || radioName != null ||
                     sourceQuality != null ||
-                    playbackSource != null || playbackSourceType != null || playbackSourceId != null
+                    playbackSource != null || playbackSourceType != null || playbackSourceId != null ||
+                    spotifyUri != null || spotifyContextUri != null || spotifyContextIndex != null
                 ) {
                     setExtras(
                         bundleOf(
@@ -903,6 +921,10 @@ fun Song.toMediaItem(): MediaItem {
                             EXTRA_VIDEO_ORIGIN to isVideoOrigin,
                             EXTRA_SOURCE_QUALITY to sourceQuality,
                             EXTRA_SOURCE_HI_RES to sourceHiRes,
+                            // Spotify identity fields - must be preserved for Spotify playback routing
+                            EXTRA_SPOTIFY_URI to spotifyUri,
+                            EXTRA_SPOTIFY_CONTEXT_URI to spotifyContextUri,
+                            EXTRA_SPOTIFY_CONTEXT_INDEX to spotifyContextIndex,
                         ),
                     )
                 }

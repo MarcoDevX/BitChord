@@ -397,6 +397,10 @@ import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
 import dev.chrisbanes.haze.materials.HazeMaterials
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import com.music.bitchord.auth.spotify.SpotifySessionViewModel
+import com.music.bitchord.auth.spotify.SpotifySessionViewModelFactory
+import com.music.bitchord.auth.spotify.SpotifySessionViewModelContextFactory
+import com.music.bitchord.playback.PlaybackCoordinator
 import java.util.Locale
 
 /** A full first screen of a native YouTube Music radio before AutoPlay tops it up. */
@@ -568,6 +572,7 @@ private fun BitChordApp(
     windowHeight: Dp,
     appBackdrop: LayerBackdrop,
     viewModel: MainViewModel = viewModel(),
+    spotifySessionViewModel: SpotifySessionViewModel = viewModel(factory = SpotifySessionViewModelContextFactory(LocalContext.current)),
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -1132,11 +1137,30 @@ private fun BitChordApp(
     }
     val controller = rememberMediaController()
     val player = rememberPlayerState(controller)
+    val scope = rememberCoroutineScope()
+    val playbackCoordinator = remember {
+        PlaybackCoordinator(
+            mediaController = controller,
+            spotifyController = spotifySessionViewModel.controller,
+            lifecycleOwner = LocalLifecycleOwner.current,
+            scope = scope
+        )
+    }
+    // Unified playback state from PlaybackCoordinator (handles Spotify/Media3 routing)
+    val isPlaying by playbackCoordinator.isPlaying.collectAsStateWithLifecycle()
+    val position by playbackCoordinator.position.collectAsStateWithLifecycle()
+    val durationMs by playbackCoordinator.duration.collectAsStateWithLifecycle()
+    val currentSong by playbackCoordinator.currentSong.collectAsStateWithLifecycle()
+
     val queueUndo by QueueScreenUndo.notice.collectAsStateWithLifecycle()
     // A music video's picture follows this controller's clock — see [MusicVideoEngine].
     DisposableEffect(controller) {
         MusicVideoEngine.attach(controller)
         onDispose { MusicVideoEngine.attach(null) }
+    }
+    // Cleanup PlaybackCoordinator when the activity is destroyed
+    DisposableEffect(playbackCoordinator) {
+        onDispose { playbackCoordinator.cleanup() }
     }
     // A resume in a party is performed on the instant the server schedules, not
     // when it was pressed, and nothing about the player moves in between — so
@@ -1199,15 +1223,12 @@ private fun BitChordApp(
      * of starting a second of audio that [PartySync] then has to stop.
      */
     val togglePlayPause: () -> Unit = {
-        controller?.let { c ->
-            val party = ListenTogether.state.value
-            if (party.controlsLocked && !party.playback.isPlaying && !c.isPlaying) {
-                showHostOnlyNotice()
-            } else if (c.isPlaying) {
-                c.pause()
-            } else {
-                c.play()
-            }
+        val party = ListenTogether.state.value
+        if (party.controlsLocked && !party.playback.isPlaying && !isPlaying) {
+            showHostOnlyNotice()
+        } else {
+            // Use PlaybackCoordinator to handle Spotify vs Media3 routing
+            playbackCoordinator.togglePlayPause()
         }
     }
     val shuffleEnabled by QueueShuffle.enabled.collectAsStateWithLifecycle()
@@ -1595,15 +1616,20 @@ private fun BitChordApp(
         val index = songs.indexOf(allSongs.getOrNull(allIndex)).coerceAtLeast(0)
         playRequestGeneration++
         activeRadioSeed = null
+
+        // Check if the selected song is a Spotify track
+        val selectedSong = songs.getOrNull(index)
+        val isSpotifyTrack = selectedSong?.isSpotifyTrack == true
+
         scope.launch {
             if (refusedByHost()) return@launch
-            val c = controller ?: return@launch
-            val currentTimeline = player.queue.takeIf { it.size == c.mediaItemCount }
-                ?: (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toSong() }
-            val currentIndex = c.currentMediaItemIndex
 
-            if (ListenTogether.state.value.inParty) {
-                val selectedSong = songs.getOrNull(index) ?: return@launch
+            if (isSpotifyTrack) {
+                // Route to Spotify App Remote
+                playbackCoordinator.playSongs(songs, index, source, continuationToken)
+            } else if (ListenTogether.state.value.inParty) {
+                // Party playback via Media3
+                val c = controller ?: return@launch
                 val party = ListenTogether.state.value
                 val partyQueue = party.queue.items
                 val partyIndex = partyQueueIndexOf(party.queue, party.playback, party.playback.track?.videoId)
@@ -1613,12 +1639,18 @@ private fun BitChordApp(
                     emptyList()
                 }
                 val timeline = QueueCoordinator.buildPartyPlaybackQueue(
-                    tappedSong = selectedSong,
+                    tappedSong = selectedSong!!,
                     source = source,
                     upcomingPartyTracks = upcomingPartyTracks,
                 )
                 c.playSongs(timeline, 0)
             } else {
+                // Regular Media3 playback
+                val c = controller ?: return@launch
+                val currentTimeline = player.queue.takeIf { it.size == c.mediaItemCount }
+                    ?: (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toSong() }
+                val currentIndex = c.currentMediaItemIndex
+
                 // A Cast session still owns the full queue on the phone so the
                 // receiver can follow its existing queue semantics. The bounded
                 // service path is local-player-only; the service repeats this
@@ -2575,7 +2607,7 @@ private fun BitChordApp(
     }
     // The story has its own soundtrack: whatever was playing stops for it, and
     // stays stopped after, rather than coming back in under the last card.
-    LaunchedEffect(yearStoryOpen) { if (yearStoryOpen) controller?.pause() }
+    LaunchedEffect(yearStoryOpen) { if (yearStoryOpen) playbackCoordinator.pause() }
     val replayCards = remember(replay.summary) {
         replay.summary?.takeUnless { it.isEmpty }?.cards(context).orEmpty()
     }
@@ -2655,64 +2687,40 @@ private fun BitChordApp(
             // the parameter.
             menuOpen = { songActions != null && menuFromPlayer && songMenuOrigin == null },
             onLiveCanvasChanged = { playerLiveCanvas = it },
-            isPlaying = player.isPlaying,
+            isPlaying = isPlaying,
             isLoading = playPauseBusy,
-            position = player.position,
-            durationMs = player.durationMs,
+            position = position,
+            durationMs = durationMs,
             audioVersionSwitching = switchingAudioVersion,
             qualityUpgraded = player.isQualityUpgraded,
             onPlayPause = {
                 togglePlayPause()
             },
-            onNext = { controller?.seekToNextMediaItem() },
-            onPrevious = { controller?.seekToPrevious() },
+            onNext = { playbackCoordinator.skipToNext() },
+            onPrevious = { playbackCoordinator.skipToPrevious() },
             previousRestarts = {
-                controller?.let {
-                    it.currentPosition > it.maxSeekToPreviousPosition || !it.hasPreviousMediaItem()
-                } ?: true
+                playbackCoordinator.shouldPreviousRestart()
             },
-            currentPlaybackSong = { controller?.currentMediaItem?.toSong() },
+            currentPlaybackSong = { currentSong },
             onBlockedControl = showHostOnlyNotice,
             onSeekFraction = { fraction ->
-                controller?.let { player ->
-                    // Read at the moment of the seek, not from the
-                    // polled snapshot the screen draws with: a track
-                    // change updates the current item before it updates
-                    // the duration, so a fraction dropped seconds after
-                    // a transition would otherwise be scaled by the
-                    // previous song's length.
-                    val duration = player.duration
-                    if (duration > 0) {
-                        player.seekTo(
-                            (fraction * duration).toLong()
-                                .coerceIn(0L, (duration - SEEK_END_GUARD_MS).coerceAtLeast(0L)),
-                        )
-                    }
+                val dur = durationMs
+                if (dur > 0) {
+                    playbackCoordinator.seekTo(
+                        (fraction * dur).toLong()
+                            .coerceIn(0L, (dur - SEEK_END_GUARD_MS).coerceAtLeast(0L)),
+                    )
                 }
             },
             onSeek = { target ->
-                controller?.let { player ->
-                    // Clamped here rather than at each caller because
-                    // not every caller can clamp. The scrubber's target
-                    // is a fraction of the duration and cannot overrun,
-                    // but a tapped lyric line seeks to a timestamp from
-                    // whichever transcription matched on title, artist
-                    // and duration — and a match against a slightly
-                    // longer master puts every line late, so a tap near
-                    // the end asks for a position past the end of this
-                    // stream. Media3 answers that by clamping to the
-                    // final millisecond, which ends the track and starts
-                    // the next one: tapping the last line of a song
-                    // skipped it.
-                    val duration = player.duration
-                    player.seekTo(
-                        if (duration > 0) {
-                            target.coerceIn(0L, (duration - SEEK_END_GUARD_MS).coerceAtLeast(0L))
-                        } else {
-                            target.coerceAtLeast(0L)
-                        },
-                    )
-                }
+                val dur = durationMs
+                playbackCoordinator.seekTo(
+                    if (dur > 0) {
+                        target.coerceIn(0L, (dur - SEEK_END_GUARD_MS).coerceAtLeast(0L))
+                    } else {
+                        target.coerceAtLeast(0L)
+                    },
+                )
             },
             queue = player.queue,
             queueIndex = player.queueIndex,
@@ -3111,8 +3119,8 @@ private fun BitChordApp(
                             HistoryScreen(
                                 state = historyState,
                                 listState = historyListState,
-                                currentSong = player.song,
-                                isPlaying = player.isPlaying,
+                                currentSong = currentSong,
+                                isPlaying = isPlaying,
                                 onSongClick = { songs, index ->
                                     playFrom(songs, index, QueueSource(historyLabel, PlaybackSourceType.HISTORY))
                                 },
@@ -3192,15 +3200,15 @@ private fun BitChordApp(
                             )
                         } else if (pageRoute == AppRoute.SpotifyRemoteDebug) {
                             SpotifyRemoteDebugScreen(
-                                controller = remember { SpotifyRemoteController(context) },
+                                controller = spotifySessionViewModel.controller,
                                 lifecycleOwner = LocalLifecycleOwner.current,
                                 onNavigateUp = { navigator.pop() },
                             )
                         } else if (pageRoute == AppRoute.Discord) {
                             DiscordScreen(
-                                song = player.song,
-                                positionMs = player.position.positionMs,
-                                durationMs = player.durationMs,
+                                song = currentSong,
+                                positionMs = position,
+                                durationMs = durationMs,
                                 onOpenLogin = { showDiscordLogin = true },
                                 onOpenDialog = { discordDialog = it },
                                 contentPadding = listPadding,
@@ -3456,8 +3464,8 @@ private fun BitChordApp(
                             val reordering = reorderTarget?.takeIf { it.browseId == page.browseId }
                             DetailScreen(
                                 page = page,
-                                currentSong = player.song,
-                                isPlaying = player.isPlaying,
+                                currentSong = currentSong,
+                                isPlaying = isPlaying,
                                 listState = pageDetailListState,
                                 activeShelf = detailActiveShelf,
                                 onActiveShelfChange = { shelf ->
@@ -3572,8 +3580,8 @@ private fun BitChordApp(
                             TAB_HOME -> HomeScreen(
                                 state = visibleHomeState,
                                 listState = homeListState,
-                                currentSong = player.song,
-                                isPlaying = player.isPlaying,
+                                currentSong = currentSong,
+                                isPlaying = isPlaying,
                                 title = stringResource(R.string.listen_now),
                                 signedIn = signedIn,
                                 onSignIn = { webSession = WebSessionMode.SIGN_IN },
@@ -3676,8 +3684,8 @@ private fun BitChordApp(
                                 query = query,
                                 onQueryChange = viewModel::onQueryChange,
                                 filter = filter,
-                                currentSong = player.song,
-                                isPlaying = player.isPlaying,
+                                currentSong = currentSong,
+                                isPlaying = isPlaying,
                                 onFilterChange = viewModel::onFilterChange,
                                 results = results,
                                 loadingMore = searchLoadingMore,
@@ -4351,7 +4359,7 @@ private fun BitChordApp(
 
                 // Drawn before the bars so their own glass reads on top of it.
                 BottomFadeScrim(
-                    withMiniPlayer = player.song != null,
+                    withMiniPlayer = currentSong != null,
                     // Not the wash: by the foot of the screen the page has finished
                     // easing out of it and into this, so this is what is actually
                     // under the tab bar.
@@ -4416,15 +4424,15 @@ private fun BitChordApp(
                         selectedIndex = selectedTab,
                         onTabSelected = onTabSelected,
                         scrollConnection = navBarScroll,
-                        song = player.song,
-                        isPlaying = player.isPlaying,
+                        song = currentSong,
+                        isPlaying = isPlaying,
                         isLoading = playPauseBusy,
                         animationsActive = !showNowPlaying,
                         onPlayPause = {
                             togglePlayPause()
                         },
-                        onNext = { controller?.seekToNextMediaItem() },
-                        onPrevious = { controller?.seekToPrevious() },
+                        onNext = { playbackCoordinator.skipToNext() },
+                        onPrevious = { playbackCoordinator.skipToPrevious() },
                         onExpand = if (reducePlayerMotion) {
                             { showNowPlaying = true }
                         } else {
@@ -4453,18 +4461,18 @@ private fun BitChordApp(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     QueueActionNoticeHost(queueNotice)
-                    player.song?.let { song ->
+                    currentSong?.let { song ->
                         MiniPlayer(
                             song = song,
-                            isPlaying = player.isPlaying,
+                            isPlaying = isPlaying,
                             isLoading = playPauseBusy,
                             animationsActive = !showNowPlaying,
                             hazeState = hazeState,
                             onPlayPause = {
                                 togglePlayPause()
                             },
-                            onNext = { controller?.seekToNextMediaItem() },
-                            onPrevious = { controller?.seekToPrevious() },
+                            onNext = { playbackCoordinator.skipToNext() },
+                            onPrevious = { playbackCoordinator.skipToPrevious() },
                             onExpand = if (reducePlayerMotion) {
                                 { showNowPlaying = true }
                             } else {
@@ -4730,10 +4738,10 @@ private fun BitChordApp(
                         shouldSkipAfterDislike(
                             previousStatus = previousStatus,
                             targetVideoId = song.videoId,
-                            currentVideoId = player.song?.videoId,
+                            currentVideoId = currentSong?.videoId,
                         )
                     ) {
-                        controller?.seekToNextMediaItem()
+                        playbackCoordinator.skipToNext()
                     }
                 },
                 onAddToPlaylist = {

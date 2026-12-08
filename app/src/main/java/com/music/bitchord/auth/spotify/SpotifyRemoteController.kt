@@ -91,6 +91,21 @@ class SpotifyRemoteController(
     private var _playerState = MutableStateFlow<PlayerState?>(null)
     val playerState: StateFlow<PlayerState?> = _playerState
 
+    // Interpolated position tracking for smooth progress updates
+    private var _position = MutableStateFlow(0L)
+    val position: StateFlow<Long> = _position
+
+    private var _duration = MutableStateFlow(0L)
+    val duration: StateFlow<Long> = _duration
+
+    private var _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying
+
+    // Last known position and timestamp for interpolation
+    private var lastKnownPositionMs = 0L
+    private var lastUpdateTimeMs = 0L
+    private val positionLock = Any()
+
     private var remote: SpotifyAppRemote? = null
     private var playerApi: PlayerApi? = null
     private var userApi: UserApi? = null
@@ -109,14 +124,11 @@ class SpotifyRemoteController(
     /**
      * Conecta con la app de Spotify.
      * Requiere que la app de Spotify esté instalada en el dispositivo.
+     *
+     * NOTA: El flag SHOW_SPOTIFY_DEBUG_SCREEN controla la visibilidad de la pantalla
+     * de debug, NO la conectividad. La conexión está permitida en producción.
      */
     fun connect(lifecycleOwner: LifecycleOwner) {
-        // Verificar si SHOW_SPOTIFY_DEBUG_SCREEN está habilitado
-        if (!BuildConfig.SHOW_SPOTIFY_DEBUG_SCREEN) {
-            Log.w(TAG, "Spotify Debug Screen is disabled in BuildConfig")
-            return
-        }
-
         // Validar que el Client ID no esté vacío
         if (clientId.isBlank()) {
             val errorMsg = "Spotify Client ID no configurado. Agrega SPOTIFY_CLIENT_ID en local.properties o variable de entorno."
@@ -288,6 +300,81 @@ class SpotifyRemoteController(
     }
 
     /**
+     * Reproduce desde un contexto específico en la posición dada.
+     * Utilizado para reproducir desde listas de reproducción o álbumes de Spotify.
+     *
+     * Usa playerApi.skipToIndex() que está disponible en SDK 0.8.0.
+     * Para reproducir desde el inicio de un contexto, primero usa play(contextUri) y luego skipToIndex.
+     *
+     * @param contextUri URI del contexto (ej: "spotify:playlist:...","spotify:album:...")
+     * @param index Índice de la pista dentro del contexto (0-based)
+     */
+    fun playFromContext(contextUri: String, index: Int) {
+        if (!isConnected()) {
+            Log.w(TAG, "No conectado a Spotify - playFromContext($contextUri, $index)")
+            return
+        }
+        // SDK 0.8.0: play(uri) inicia reproducción del contexto desde la primera pista
+        playerApi?.play(contextUri)
+            ?.setResultCallback {
+                Log.i(TAG, "Reproducción desde contexto iniciado: $contextUri")
+                // Luego saltar al índice deseado
+                skipToContextIndex(contextUri, index)
+            }
+            ?.setErrorCallback { error ->
+                Log.e(TAG, "Error al reproducir desde contexto: ${error.message}")
+            }
+    }
+
+    /**
+     * Cambia a una posición específica dentro de un contexto (álbum o playlist).
+     * Utiliza playerApi.skipToIndex() que está disponible en SDK 0.8.0.
+     *
+     * @param contextUri URI del contexto (ej: "spotify:playlist:...","spotify:album:...")
+     * @param index Índice de la pista dentro del contexto (0-based)
+     */
+    fun skipToContextIndex(contextUri: String, index: Int) {
+        if (!isConnected()) {
+            Log.w(TAG, "No conectado a Spotify - skipToContextIndex($contextUri, $index)")
+            return
+        }
+        // SDK 0.8.0: skipToIndex(contextUri, index) cambia a una posición específica
+        playerApi?.skipToIndex(contextUri, index)
+            ?.setResultCallback {
+                Log.i(TAG, "Saltado a índice $index en contexto: $contextUri")
+            }
+            ?.setErrorCallback { error ->
+                Log.e(TAG, "Error al saltar a índice: ${error.message}")
+            }
+    }
+
+    /**
+     * Reproduce a specific position in the current track.
+     * @param positionMs Position in milliseconds to seek to.
+     */
+    fun seekTo(positionMs: Long) {
+        if (!isConnected()) {
+            Log.w(TAG, "No conectado a Spotify - seekTo($positionMs)")
+            return
+        }
+        playerApi?.seekTo(positionMs)
+            ?.setResultCallback {
+                Log.i(TAG, "Seek realizado: ${positionMs}ms")
+            }
+            ?.setErrorCallback { error ->
+                Log.e(TAG, "Error al buscar: ${error.message}")
+            }
+    }
+
+    /**
+     * Reproduce a track by its Spotify URI.
+     * @param trackUri Spotify track URI (e.g., "spotify:track:...")
+     */
+    fun playTrack(trackUri: String) {
+        play(trackUri)
+    }
+
+    /**
      * Reproduce o pausa (toggle).
      */
     fun togglePlayPause() {
@@ -342,7 +429,32 @@ class SpotifyRemoteController(
         subscription?.setEventCallback { state ->
             _playerState.value = state
             _currentTrack.value = state.track
-            Log.d(TAG, "PlayerState actualizado: paused=${state.isPaused}, track: ${state.track?.name}")
+
+            // Update interpolated position
+            val currentTimeMs = System.currentTimeMillis()
+            val positionMs = state.playbackPosition
+            val isPaused = state.isPaused
+
+            synchronized(positionLock) {
+                if (isPaused) {
+                    lastKnownPositionMs = positionMs
+                    lastUpdateTimeMs = currentTimeMs
+                } else {
+                    // Calculate interpolated position
+                    val elapsedMs = currentTimeMs - lastUpdateTimeMs
+                    val interpolatedPosition = lastKnownPositionMs + elapsedMs
+                    _position.value = interpolatedPosition
+                }
+            }
+
+            // Update duration from Track.duration (SDK 0.8.0)
+            state.track?.let { track ->
+                _duration.value = track.duration
+            }
+
+            _isPlaying.value = !isPaused
+
+            Log.d(TAG, "PlayerState actualizado: paused=$isPaused, track: ${state.track?.name}, position: ${state.playbackPosition}")
         }
         playerStateSubscription = subscription
     }
