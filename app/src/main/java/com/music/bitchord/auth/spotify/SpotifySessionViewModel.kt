@@ -183,7 +183,10 @@ class SpotifySessionViewModelContextFactory(
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(SpotifySessionViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")
-            return SpotifySessionViewModel(context.applicationContext, clientId, redirectUri) as T
+            // Cast to Application - Context is always an Application in Activity context
+            val application = context.applicationContext as? Application
+                ?: throw IllegalArgumentException("Context is not an Application context")
+            return SpotifySessionViewModel(application, clientId, redirectUri) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")
     }

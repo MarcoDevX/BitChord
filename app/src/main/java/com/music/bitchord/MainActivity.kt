@@ -208,6 +208,8 @@ import com.music.bitchord.ui.screens.debug.SpotifyRemoteDebugScreen
 import com.music.bitchord.ui.screens.SpotifyLibraryScreen
 import com.music.bitchord.data.spotify.SPOTIFY_PAGE_PREFIX
 import com.music.bitchord.playback.AudioCache
+import com.music.bitchord.playback.PlaybackCoordinator
+import com.music.bitchord.playback.PlaybackPosition
 import com.music.bitchord.playback.LinkRequest
 import com.music.bitchord.playback.MusicLink
 import com.music.bitchord.playback.OriginalVersion
@@ -1136,16 +1138,26 @@ private fun BitChordApp(
         }
     }
     val controller = rememberMediaController()
-    val player = rememberPlayerState(controller)
+    // Shared position that will be updated by whichever player is active
+    val sharedPosition = remember { PlaybackPosition() }
     val scope = rememberCoroutineScope()
     val playbackCoordinator = remember {
         PlaybackCoordinator(
             mediaController = controller,
             spotifyController = spotifySessionViewModel.controller,
             lifecycleOwner = LocalLifecycleOwner.current,
-            scope = scope
+            scope = scope,
+            sharedPosition = sharedPosition
         )
     }
+    // Media3 is the active player when we're not actively controlling Spotify
+    // This prevents Media3 from updating position while Spotify is active
+    // Use rememberUpdatedState inside rememberPlayerState to always see latest value
+    val player = rememberPlayerState(
+        controller = controller,
+        position = sharedPosition,
+        isActivePlayer = playbackCoordinator.activePlayer.value == com.music.bitchord.playback.ActivePlayer.MEDIA3
+    )
     // Unified playback state from PlaybackCoordinator (handles Spotify/Media3 routing)
     val isPlaying by playbackCoordinator.isPlaying.collectAsStateWithLifecycle()
     val position by playbackCoordinator.position.collectAsStateWithLifecycle()

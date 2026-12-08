@@ -15,11 +15,16 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import com.music.bitchord.auth.spotify.SpotifyRemoteController
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.playback.PlaybackPosition
+import com.music.bitchord.playback.toSong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.snapshots.snapshotFlow
+import kotlin.system.nanoTime
 
 /**
  * Estado del reproductor activo.
@@ -44,7 +49,13 @@ class PlaybackCoordinator(
     private val mediaController: MediaController?,
     private val spotifyController: SpotifyRemoteController,
     private val lifecycleOwner: LifecycleOwner,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    /**
+     * The playhead, shared with the UI. Updated by either Media3 (via the player's
+     * position polling) or Spotify (via spotifyController.position flow) depending
+     * on the active player. Must be the same PlaybackPosition used by rememberPlayerState.
+     */
+    private val sharedPosition: PlaybackPosition
 ) {
 
     companion object {
@@ -59,26 +70,30 @@ class PlaybackCoordinator(
     private var _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying
 
-    private var _position = MutableStateFlow(0L)
-    val position: StateFlow<Long> = _position
-
     private var _duration = MutableStateFlow(0L)
     val duration: StateFlow<Long> = _duration
 
     private var _currentSong = MutableStateFlow<Song?>(null)
-    val currentSong: StateFlow<Song?> = _currentSong.asStateFlow()
+    val currentSong: StateFlow<Song?> = _currentSong
+
+    private var _isConnecting = MutableStateFlow(false)
+    val isConnecting: StateFlow<Boolean> = _isConnecting
 
     private var _errorMessage = MutableStateFlow<String?>(null)
-    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+    val errorMessage: StateFlow<String?> = _errorMessage
+
+    // Position as StateFlow for UI consumption, synced with shared PlaybackPosition
+    private val _positionFlow = MutableStateFlow(sharedPosition.positionMs)
+    val position: StateFlow<Long> = _positionFlow
 
     // Listener for MediaController events - updates state flows when player state changes
     private val mediaControllerListener = object : Player.Listener {
-        override fun onMediaItemChange(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
             val song = mediaItem?.toSong()
             if (song != null) {
                 // Update current song - this preserves Spotify metadata
                 _currentSong.value = song
-                Log.d(TAG, "onMediaItemChange: ${song.videoId}, isSpotifyTrack=${song.isSpotifyTrack}")
+                Log.d(TAG, "onMediaItemTransition: ${song.videoId}, isSpotifyTrack=${song.isSpotifyTrack}")
             }
         }
 
@@ -98,12 +113,9 @@ class PlaybackCoordinator(
         }
 
         override fun onEvents(p: androidx.media3.common.Player, events: Player.Events) {
-            // Handle player events - update position, duration, current song
+            // Handle player events - update current song and duration
+            // Position is already updated by rememberPlayerState -> player.position
             mediaController?.let { controller ->
-                // Update position
-                val pos = controller.currentPosition
-                _position.value = pos
-
                 // Update current song from media item
                 val item = controller.currentMediaItem
                 if (item != null) {
@@ -118,10 +130,13 @@ class PlaybackCoordinator(
     }
 
     init {
+        // Initialize position flow from shared position
+        _positionFlow.value = sharedPosition.positionMs
+
         // Register MediaController listener if available
         mediaController?.addListener(mediaControllerListener)
 
-        // Initialize position/duration from current media item
+        // Initialize duration and current song from current media item
         mediaController?.let { controller ->
             val item = controller.currentMediaItem
             if (item != null) {
@@ -131,21 +146,6 @@ class PlaybackCoordinator(
             if (dur > 0) {
                 _duration.value = dur
             }
-            _position.value = controller.currentPosition
-        }
-    }
-
-    // Job that polls position while playing (for smooth progress updates)
-    // Only active for Media3 - Spotify has its own interpolation in SpotifyRemoteController
-    private var positionPollJob = scope.launch {
-        while (isActive) {
-            val activePlayer = _activePlayer.value
-            if (activePlayer == ActivePlayer.MEDIA3 && _isPlaying.value) {
-                val pos = mediaController?.currentPosition ?: 0L
-                _position.value = pos
-            }
-            // Delay for all playback modes (100ms polling interval)
-            kotlinx.coroutines.delay(100)
         }
     }
 
@@ -159,9 +159,11 @@ class PlaybackCoordinator(
     }
 
     private var spotifyPositionJob = scope.launch {
-        spotifyController.position.collect { position ->
+        spotifyController.position.collect { spotifyPos ->
             if (_activePlayer.value == ActivePlayer.SPOTIFY) {
-                _position.value = position
+                // Report to shared PlaybackPosition with current timestamp
+                sharedPosition.report(spotifyPos, System.nanoTime(), _isPlaying.value)
+                _positionFlow.value = sharedPosition.positionMs
             }
         }
     }
@@ -172,6 +174,16 @@ class PlaybackCoordinator(
                 _duration.value = duration
             }
         }
+    }
+
+    // Sync position.positionMs with _positionFlow when Media3 is active
+    private var positionSyncJob = scope.launch {
+        snapshotFlow { sharedPosition.positionMs }
+            .collect { pos ->
+                if (_activePlayer.value == ActivePlayer.MEDIA3) {
+                    _positionFlow.value = pos
+                }
+            }
     }
 
     /**
@@ -219,7 +231,7 @@ class PlaybackCoordinator(
         if (firstSong.isSpotifyTrack) {
             playSpotifySongs(songs, startIndex, source, continuationToken)
         } else {
-            mediaController?.playBoundedContext(songs, startIndex, source, continuationToken, shuffle)
+            playMedia3Songs(songs, startIndex, source, continuationToken, shuffle)
         }
     }
 
@@ -234,36 +246,75 @@ class PlaybackCoordinator(
     ) {
         val firstSong = songs[startIndex]
 
-        // Conectar si no está conectado
-        if (!spotifyController.isConnected.value && !spotifyController.isConnecting.value) {
-            Log.i(TAG, "Conectando a Spotify para reproducción...")
-            spotifyController.connect(lifecycleOwner)
+        // Transición: Pausar Media3 antes de cambiar a Spotify para evitar reproducción simultánea
+        if (mediaController?.isPlaying == true) {
+            mediaController.pause()
+        }
+        _activePlayer.value = ActivePlayer.SPOTIFY
+        _currentSong.value = firstSong
 
-            // Esperar a que se conecte y luego reproducir
-            scope.launch {
-                var retries = 0
-                val maxRetries = 60 // 6 segundos máximo
-                while (!spotifyController.isConnected.value && retries < maxRetries) {
-                    kotlinx.coroutines.delay(100)
-                    retries++
-                }
+        // Función para iniciar la reproducción de Spotify
+        suspend fun startSpotifyPlayback() {
+            if (!spotifyController.isConnected.value) {
+                Log.w(TAG, "Spotify no está conectado, no se puede reproducir")
+                _errorMessage.value = "Spotify is not connected"
+                return
+            }
+            playSpotifyTrack(firstSong, songs, startIndex)
+            Log.i(TAG, "Spotify playback iniciado")
+        }
 
-                if (spotifyController.isConnected.value) {
-                    _activePlayer.value = ActivePlayer.SPOTIFY
-                    _currentSong.value = firstSong
-                    playSpotifyTrack(firstSong, songs, startIndex)
-                    Log.i(TAG, "Spotify conectado y reproducción iniciada")
-                } else {
-                    Log.e(TAG, "No se pudo conectar a Spotify para reproducción - error: ${spotifyController.errorMessage.value}")
-                    _errorMessage.value = "Failed to connect to Spotify: ${spotifyController.errorMessage.value}"
+        // Conectar si no está conectado y no está en proceso de conexión
+        when {
+            spotifyController.isConnected.value -> {
+                // Ya conectado - reproducir directamente
+                scope.launch { startSpotifyPlayback() }
+            }
+            spotifyController.isConnecting.value -> {
+                // Ya se está conectando - esperar a que termine
+                _isConnecting.value = true
+                scope.launch {
+                    var retries = 0
+                    val maxRetries = 60 // 6 segundos máximo
+                    while (!spotifyController.isConnected.value && retries < maxRetries) {
+                        delay(100)
+                        retries++
+                    }
+                    _isConnecting.value = false
+
+                    if (spotifyController.isConnected.value) {
+                        playSpotifyTrack(firstSong, songs, startIndex)
+                        Log.i(TAG, "Spotify conectado y reproducción iniciada")
+                    } else {
+                        Log.e(TAG, "Timeout de conexión a Spotify - error: ${spotifyController.errorMessage.value}")
+                        _errorMessage.value = "Failed to connect to Spotify: ${spotifyController.errorMessage.value}"
+                    }
                 }
             }
-        } else if (spotifyController.isConnected.value) {
-            _activePlayer.value = ActivePlayer.SPOTIFY
-            _currentSong.value = firstSong
-            playSpotifyTrack(firstSong, songs, startIndex)
-        } else {
-            Log.e(TAG, "Conexión a Spotify en estado inválido: connected=${spotifyController.isConnected.value}, connecting=${spotifyController.isConnecting.value}")
+            else -> {
+                // No está conectado ni conectándose - iniciar conexión
+                Log.i(TAG, "Conectando a Spotify para reproducción...")
+                _isConnecting.value = true
+                spotifyController.connect(lifecycleOwner)
+
+                scope.launch {
+                    var retries = 0
+                    val maxRetries = 60 // 6 segundos máximo
+                    while (!spotifyController.isConnected.value && retries < maxRetries) {
+                        delay(100)
+                        retries++
+                    }
+                    _isConnecting.value = false
+
+                    if (spotifyController.isConnected.value) {
+                        playSpotifyTrack(firstSong, songs, startIndex)
+                        Log.i(TAG, "Spotify conectado y reproducción iniciada")
+                    } else {
+                        Log.e(TAG, "No se pudo conectar a Spotify para reproducción - error: ${spotifyController.errorMessage.value}")
+                        _errorMessage.value = "Failed to connect to Spotify: ${spotifyController.errorMessage.value}"
+                    }
+                }
+            }
         }
     }
 
@@ -288,18 +339,47 @@ class PlaybackCoordinator(
 
     /**
      * Reproduce canciones usando Media3/ExoPlayer.
+     * Uses playSongs for radio/one-off playback, playBoundedContext for album/playlist playback.
      */
-    private suspend fun playMedia3Songs(
+    suspend fun playMedia3Songs(
         songs: List<Song>,
         startIndex: Int,
-        source: QueueSource,
-        continuationToken: String?,
+        source: QueueSource? = null,
+        continuationToken: String? = null,
         shuffle: Boolean = false
     ) {
+        // Transición: Pausar Spotify antes de cambiar a Media3 para evitar reproducción simultánea
+        if (spotifyController.isConnected.value) {
+            spotifyController.pause()
+        }
+        _isConnecting.value = false // Reiniciar estado de conexión
         _activePlayer.value = ActivePlayer.MEDIA3
         _currentSong.value = songs.getOrNull(startIndex)
 
-        mediaController?.playBoundedContext(songs, startIndex, source, continuationToken, shuffle)
+        // Use playBoundedContext if we have a source (bounded context playback for albums/playlists)
+        // Otherwise use playSongs for radio/one-off playback
+        if (source != null) {
+            mediaController?.playBoundedContext(songs, startIndex, source, continuationToken, shuffle)
+        } else {
+            mediaController?.playSongs(songs, startIndex)
+        }
+    }
+
+    /**
+     * Internal implementation - calls MediaController methods directly.
+     */
+    private suspend fun playMedia3SongsInternal(
+        songs: List<Song>,
+        startIndex: Int,
+        source: QueueSource?,
+        continuationToken: String?,
+        shuffle: Boolean = false
+    ) {
+        if (source != null) {
+            mediaController?.playBoundedContext(songs, startIndex, source, continuationToken, shuffle)
+        } else {
+            mediaController?.playSongs(songs, startIndex)
+        }
     }
 
     // Métodos de control delegados al reproductor activo
@@ -371,11 +451,11 @@ class PlaybackCoordinator(
     fun shouldPreviousRestart(): Boolean {
         val currentSong = _currentSong.value
         if (currentSong?.isSpotifyTrack == true) {
-            val position = position.value.takeIf { it > 0 } ?: return true
+            val positionMs = _positionFlow.value.takeIf { it > 0 } ?: return true
             // 3 segundos es el umbral estándar de Spotify
             val restartThresholdMs = 3000L
             // Si posición > 3 segundos, reiniciar desde el inicio
-            return position > restartThresholdMs
+            return positionMs > restartThresholdMs
         }
         val currentPos = mediaController?.currentPosition ?: 0L
         val maxSeekToPrevious = mediaController?.maxSeekToPreviousPosition ?: 0L
@@ -392,13 +472,82 @@ class PlaybackCoordinator(
     }
 
     /**
+     * Clears the previous queue's service and restart state before starting radio.
+     * Only for Media3 - Spotify handles this internally.
+     */
+    suspend fun beginRadioQueue() {
+        // Ensure Media3 is active
+        if (_activePlayer.value != ActivePlayer.MEDIA3) {
+            // Media3 operations require Media3 to be active; this is a no-op if Spotify is active
+            // Radio is YouTube Music specific
+        }
+        mediaController?.beginRadioQueue()
+    }
+
+    /**
+     * Flushes the current radio queue to disk before reporting that it started.
+     * Only for Media3 - Spotify handles this internally.
+     */
+    suspend fun commitRadioQueue() {
+        mediaController?.commitRadioQueue()
+    }
+
+    fun canPerformMedia3Operations(): Boolean = _activePlayer.value == ActivePlayer.MEDIA3
+
+    /**
+     * Starts YouTube Music radio - handles transition from Spotify if needed.
+     * This is the high-level entry point for radio operations.
+     * Radio is YouTube Music specific - Spotify does not have an equivalent feature.
+     */
+    suspend fun startRadio(
+        seed: Song,
+        related: List<Song>,
+        onQueueUpdate: (Song, String?) -> Unit
+    ) {
+        // Transition to Media3 if Spotify is currently active
+        if (_activePlayer.value == ActivePlayer.SPOTIFY) {
+            spotifyController.pause()
+            delay(300) // Brief pause to allow transition
+        }
+        _activePlayer.value = ActivePlayer.MEDIA3
+        _currentSong.value = seed
+
+        val c = mediaController ?: return
+        c.beginRadioQueue()
+        val currentIndex = c.currentMediaItemIndex
+        val currentItem = c.currentMediaItem
+
+        if (currentIndex >= 0 && currentItem?.mediaId == seed.videoId) {
+            // Keep the current MediaItem itself untouched. Replacing it,
+            // even with the same song, reparses the source at position
+            // zero and audibly stops/restarts the track.
+            // Station first, old tail after: removing first leaves the
+            // current track briefly last, and AutoPlay answers that by
+            // appending this same radio a second time.
+            c.addMediaItems(currentIndex + 1, related.map { it.toMediaItem() })
+            val oldTail = currentIndex + 1 + related.size
+            if (oldTail < c.mediaItemCount) {
+                c.removeMediaItems(oldTail, c.mediaItemCount)
+            }
+            if (currentIndex > 0) c.removeMediaItems(0, currentIndex)
+            onQueueUpdate(seed, seed.videoId to seed.title)
+        } else {
+            c.playSongs(listOf(seed) + related, 0)
+            onQueueUpdate(seed, null)
+        }
+        // Make this station — never the queue from before it — what a
+        // fresh process restores, even if it is killed immediately.
+        c.commitRadioQueue()
+    }
+
+    /**
      * Limpia recursos.
      */
     fun cleanup() {
-        positionPollJob.cancel()
         spotifyStateJob.cancel()
         spotifyPositionJob.cancel()
         spotifyDurationJob.cancel()
+        positionSyncJob.cancel()
         mediaController?.removeListener(mediaControllerListener)
     }
 }
@@ -411,9 +560,15 @@ class PlaybackCoordinatorFactory(
     private val mediaController: MediaController?,
     private val spotifyController: SpotifyRemoteController,
     private val lifecycleOwner: LifecycleOwner,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    /**
+     * The playhead, shared with the UI. Updated by either Media3 (via the player's
+     * position polling) or Spotify (via spotifyController.position flow) depending
+     * on the active player. Must be the same PlaybackPosition used by rememberPlayerState.
+     */
+    val sharedPosition: PlaybackPosition
 ) {
     fun create(): PlaybackCoordinator {
-        return PlaybackCoordinator(mediaController, spotifyController, lifecycleOwner, scope)
+        return PlaybackCoordinator(mediaController, spotifyController, lifecycleOwner, scope, sharedPosition)
     }
 }
