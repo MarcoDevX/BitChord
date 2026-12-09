@@ -23,8 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.snapshots.snapshotFlow
-import kotlin.system.nanoTime
+import androidx.compose.runtime.snapshotFlow
 
 /**
  * Estado del reproductor activo.
@@ -530,7 +529,7 @@ class PlaybackCoordinator(
                 c.removeMediaItems(oldTail, c.mediaItemCount)
             }
             if (currentIndex > 0) c.removeMediaItems(0, currentIndex)
-            onQueueUpdate(seed, seed.videoId to seed.title)
+            onQueueUpdate(seed, null)
         } else {
             c.playSongs(listOf(seed) + related, 0)
             onQueueUpdate(seed, null)

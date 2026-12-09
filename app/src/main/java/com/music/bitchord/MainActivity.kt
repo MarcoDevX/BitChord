@@ -402,7 +402,6 @@ import kotlinx.coroutines.delay
 import com.music.bitchord.auth.spotify.SpotifySessionViewModel
 import com.music.bitchord.auth.spotify.SpotifySessionViewModelFactory
 import com.music.bitchord.auth.spotify.SpotifySessionViewModelContextFactory
-import com.music.bitchord.playback.PlaybackCoordinator
 import java.util.Locale
 
 /** A full first screen of a native YouTube Music radio before AutoPlay tops it up. */
@@ -1138,14 +1137,15 @@ private fun BitChordApp(
         }
     }
     val controller = rememberMediaController()
+    val lifecycleOwner = LocalLifecycleOwner.current
     // Shared position that will be updated by whichever player is active
     val sharedPosition = remember { PlaybackPosition() }
     val scope = rememberCoroutineScope()
-    val playbackCoordinator = remember {
+    val playbackCoordinator = remember(controller, lifecycleOwner, spotifySessionViewModel.controller, sharedPosition, scope) {
         PlaybackCoordinator(
             mediaController = controller,
             spotifyController = spotifySessionViewModel.controller,
-            lifecycleOwner = LocalLifecycleOwner.current,
+            lifecycleOwner = lifecycleOwner,
             scope = scope,
             sharedPosition = sharedPosition
         )
@@ -1153,10 +1153,12 @@ private fun BitChordApp(
     // Media3 is the active player when we're not actively controlling Spotify
     // This prevents Media3 from updating position while Spotify is active
     // Use rememberUpdatedState inside rememberPlayerState to always see latest value
+    val activePlayer by playbackCoordinator.activePlayer.collectAsStateWithLifecycle()
+    val isMedia3Active = activePlayer == com.music.bitchord.playback.ActivePlayer.MEDIA3
     val player = rememberPlayerState(
         controller = controller,
         position = sharedPosition,
-        isActivePlayer = playbackCoordinator.activePlayer.value == com.music.bitchord.playback.ActivePlayer.MEDIA3
+        isActivePlayer = isMedia3Active
     )
     // Unified playback state from PlaybackCoordinator (handles Spotify/Media3 routing)
     val isPlaying by playbackCoordinator.isPlaying.collectAsStateWithLifecycle()
@@ -1441,8 +1443,6 @@ private fun BitChordApp(
             BottomTab(searchLabel, BitChordIcons.TabSearch),
         )
     }
-
-    val scope = rememberCoroutineScope()
 
     // Copies tracks to the WebDAV server, leaving the local files alone.
     // A clash suspends the batch on WebDavUploads.conflict until the dialog
@@ -2701,7 +2701,7 @@ private fun BitChordApp(
             onLiveCanvasChanged = { playerLiveCanvas = it },
             isPlaying = isPlaying,
             isLoading = playPauseBusy,
-            position = position,
+            position = sharedPosition,
             durationMs = durationMs,
             audioVersionSwitching = switchingAudioVersion,
             qualityUpgraded = player.isQualityUpgraded,
