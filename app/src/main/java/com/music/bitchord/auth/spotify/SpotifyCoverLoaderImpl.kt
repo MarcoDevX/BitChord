@@ -1,11 +1,13 @@
 package com.music.bitchord.auth.spotify
 
 import com.music.bitchord.data.model.SpotifyCover
+import com.music.bitchord.data.model.SpotifyCoverLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import android.graphics.Bitmap
 import kotlinx.coroutines.withContext
 
 /**

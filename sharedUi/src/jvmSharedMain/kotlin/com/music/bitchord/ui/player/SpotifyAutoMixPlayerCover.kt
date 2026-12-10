@@ -15,8 +15,8 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.music.bitchord.data.model.SpotifyCoverLoader
 import com.music.bitchord.data.model.SpotifyCoverState
-import com.music.bitchord.playback.AutoMixCoverFrames
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import java.io.ByteArrayInputStream
 

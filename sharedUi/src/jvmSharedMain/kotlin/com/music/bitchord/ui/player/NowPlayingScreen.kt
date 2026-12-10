@@ -24,6 +24,7 @@ import androidx.compose.animation.core.snap
 
 
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VectorConverter
@@ -3896,6 +3897,10 @@ fun NowPlayingScreen(
                                         },
                                 )
                             } else AutoMixPlayerCover(
+                                art,
+                                autoMixFrames,
+                                modifier
+                            )
 
                             // Where the clip plays when it can't have the banner:
                             // inside the same clip as the still art, taking the
