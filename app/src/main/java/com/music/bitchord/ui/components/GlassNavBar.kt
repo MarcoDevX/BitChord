@@ -116,6 +116,8 @@ fun GlassNavBar(
     /** Called when the user taps the currently active tab (scroll-to-top). */
     onActiveTabTap: () -> Unit = {},
     autoMixArtwork: (@Composable (String?, Modifier) -> Unit)? = null,
+    /** Optional Spotify cover loader for multiplatform compatibility. */
+    spotifyCoverLoader: com.music.bitchord.data.model.SpotifyCoverLoader? = null,
 ) {
     // Held for the same reason [tabs] is. The glass factory below closes over
     // this shape, and a fresh RoundedCornerShape each pass means a fresh factory
@@ -171,6 +173,7 @@ fun GlassNavBar(
                     pull = pull,
                     modifier = accessoryModifier.then(glassSurface()),
                     autoMixArtwork = autoMixArtwork,
+                    spotifyCoverLoader = spotifyCoverLoader,
                 )
             }
         },
@@ -193,6 +196,7 @@ fun GlassNavBar(
                     pull = pull,
                     modifier = accessoryModifier.fillMaxWidth().then(glassSurface()),
                     autoMixArtwork = autoMixArtwork,
+                    spotifyCoverLoader = spotifyCoverLoader,
                 )
             }
         },
@@ -315,6 +319,8 @@ private fun GlassNowPlaying(
     pull: MiniPlayerPull?,
     modifier: Modifier = Modifier,
     autoMixArtwork: (@Composable (String?, Modifier) -> Unit)?,
+    /** Optional Spotify cover loader for multiplatform compatibility. */
+    spotifyCoverLoader: com.music.bitchord.data.model.SpotifyCoverLoader? = null,
 ) {
     val haptics = rememberHaptics()
     val pressSource = remember { MutableInteractionSource() }
@@ -414,7 +420,7 @@ private fun GlassNowPlaying(
                     .clip(RoundedCornerShape(ACCESSORY_ART_CORNER))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                MiniPlayerArtwork(song, autoMixArtwork)
+                MiniPlayerArtwork(song, autoMixArtwork, spotifyCoverLoader)
                 if (showsPicture) {
                     AndroidMusicVideo(
                         videoId = song.videoId,

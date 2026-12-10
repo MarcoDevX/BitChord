@@ -2695,6 +2695,10 @@ private fun BitChordApp(
             accountName = account?.name,
             windowWidth = windowWidth,
             windowHeight = windowHeight,
+            spotifyCoverLoader = com.music.bitchord.auth.spotify.SpotifyCoverLoaderImpl(
+                spotifySessionViewModel.controller,
+                rememberCoroutineScope()
+            ),
             // A canvas under the ⋯ menu holds still. Asked, not passed — see
             // the parameter.
             menuOpen = { songActions != null && menuFromPlayer && songMenuOrigin == null },
@@ -4457,6 +4461,10 @@ private fun BitChordApp(
                         modifier = Modifier.fillMaxWidth(),
                         onActiveTabTap = onActiveTabTap,
                         autoMixArtwork = miniArtwork,
+                        spotifyCoverLoader = com.music.bitchord.auth.spotify.SpotifyCoverLoaderImpl(
+                            spotifySessionViewModel.controller,
+                            rememberCoroutineScope()
+                        ),
                     )
                 } else Column(
                     modifier = Modifier
@@ -4496,6 +4504,10 @@ private fun BitChordApp(
                             pull = playerSheetMotion.takeIf { !reducePlayerMotion },
                             modifier = Modifier.fillMaxWidth(),
                             autoMixArtwork = miniArtwork,
+                            spotifyCoverLoader = com.music.bitchord.auth.spotify.SpotifyCoverLoaderImpl(
+                                spotifySessionViewModel.controller,
+                                rememberCoroutineScope()
+                            ),
                         )
                         Spacer(Modifier.height(8.dp))
                     }

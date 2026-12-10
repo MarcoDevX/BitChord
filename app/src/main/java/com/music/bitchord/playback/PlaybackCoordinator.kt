@@ -9,21 +9,34 @@
  */
 package com.music.bitchord.playback
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.LifecycleOwner
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import com.music.bitchord.auth.spotify.SpotifyRemoteController
-import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.SpotifyCoverLoader
+import com.music.bitchord.data.model.SpotifyCover
+import com.music.bitchord.data.model.SpotifyCoverState
 import com.music.bitchord.playback.PlaybackPosition
-import com.music.bitchord.playback.toSong
+import com.spotify.protocol.types.Artist
+import com.spotify.protocol.types.Track
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.snapshotFlow
+import java.util.Locale
 
 /**
  * Estado del reproductor activo.
@@ -85,6 +98,9 @@ class PlaybackCoordinator(
     private val _positionFlow = MutableStateFlow(sharedPosition.positionMs)
     val position: StateFlow<Long> = _positionFlow
 
+    // Job for listening to Spotify track changes and updating currentSong
+    private var spotifyTrackJob: Job? = null
+
     // Listener for MediaController events - updates state flows when player state changes
     private val mediaControllerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
@@ -144,6 +160,20 @@ class PlaybackCoordinator(
             val dur = controller.duration
             if (dur > 0) {
                 _duration.value = dur
+            }
+        }
+
+        // Job for listening to Spotify track changes and updating currentSong.
+        // This ensures that when Spotify skips to a new track, the UI is updated correctly.
+        // Uses context URI from SpotifyRemoteController.currentContextUri (single source of truth)
+        spotifyTrackJob = scope.launch {
+            spotifyController.currentTrack.collect { track ->
+                if (_activePlayer.value == ActivePlayer.SPOTIFY && track != null) {
+                    // Get context URI from SpotifyRemoteController (single source of truth)
+                    val contextUri = spotifyController.currentContextUri.value
+                    _currentSong.value = track.toSong(contextUri)
+                    Log.d(TAG, "Spotify track updated: ${track.name}, context: $contextUri")
+                }
             }
         }
     }
@@ -325,10 +355,13 @@ class PlaybackCoordinator(
 
         // Si tiene contextUri y contextIndex, usar reproducción contextual
         if (song.spotifyContextUri != null && song.spotifyContextIndex != null) {
+            // Initialize context tracking for this playback session (playlist/album context)
+            // spotifyController.playFromContext() setea _currentContextUri internamente
             Log.i(TAG, "Reproduciendo Spotify track con contexto: ${song.spotifyContextUri} en índice ${song.spotifyContextIndex}")
             spotifyController.playFromContext(song.spotifyContextUri!!, song.spotifyContextIndex!!)
         } else if (song.spotifyUri != null) {
-            // Reproducción directa por URI de track
+            // Reproducción directa por URI de track (individual track, no context)
+            // playTrack() limpia _currentContextUri internamente ANTES de enviar comando
             Log.i(TAG, "Reproduciendo Spotify track directo: ${song.spotifyUri}")
             spotifyController.playTrack(song.spotifyUri!!)
         } else {
@@ -546,6 +579,7 @@ class PlaybackCoordinator(
         spotifyStateJob.cancel()
         spotifyPositionJob.cancel()
         spotifyDurationJob.cancel()
+        spotifyTrackJob?.cancel()
         positionSyncJob.cancel()
         mediaController?.removeListener(mediaControllerListener)
     }
@@ -570,4 +604,148 @@ class PlaybackCoordinatorFactory(
     fun create(): PlaybackCoordinator {
         return PlaybackCoordinator(mediaController, spotifyController, lifecycleOwner, scope, sharedPosition)
     }
+}
+
+/**
+ * Converts a Spotify SDK Track to a BitChord Song.
+ * Preserves Spotify identity fields (spotifyUri, spotifyContextUri, spotifyContextIndex)
+ * for proper playback routing through Spotify App Remote.
+ *
+ * NOTE: Spotify SDK doesn't provide YouTube Music browseIds for artists/albums.
+ * The artistId/artists/albumId fields will be null for Spotify tracks, meaning
+ * long-press actions won't navigate to artist/album pages in YouTube Music.
+ * This is acceptable as Spotify tracks are played through Spotify App Remote,
+ * and the UI handles Spotify tracks differently.
+ */
+fun Track.toSong(
+    contextUri: String? = null,
+    contextIndex: Int? = null,
+): Song {
+    // Spotify SDK Artist has name and uri, but ArtistRef expects browseId for YouTube Music navigation
+    // Since we can't get browseId from Spotify, we only populate the name for display purposes
+    // Use artists list if available, fall back to artist string field
+    val artists = this.artists?.map { ArtistRef(it.name, null) } ?: run {
+        // Fall back to the singular artist field (legacy/deprecated)
+        val legacyArtistName = this.artist?.name ?: ""
+        listOfNotNull(ArtistRef(legacyArtistName, null)).filter { it.name.isNotBlank() }
+    } ?: emptyList()
+    val primaryArtist = artists.firstOrNull()?.name ?: ""
+
+    // Derive videoId from Track.uri (format: "spotify:track:<id>")
+    val videoId = "sp:${this.uri?.substringAfter("spotify:track:") ?: ""}"
+
+    // Format duration from Track.duration (milliseconds) to M:SS
+    val durationText = formatDuration(this.duration)
+
+    // Extract thumbnail URL from Track.imageUri.raw
+    // NOTE: imageUri.raw is a Spotify internal identifier, NOT a valid HTTP URL.
+    // ImagesApi.getImage(imageUri) returns CallResult<Bitmap>, not a URL string.
+    // For now, set thumbnailUrl to null; thumbnail will be fetched asynchronously
+    // via ImagesApi if needed. The UI can display a placeholder until the image
+    // is loaded through the proper channel.
+    val thumbnailUrl = this.imageUri?.raw?.takeIf { it.startsWith("http") }
+
+    return Song(
+        videoId = videoId,
+        title = this.name ?: "",
+        artist = primaryArtist,
+        thumbnailUrl = thumbnailUrl,
+        durationText = durationText,
+        artistId = null, // Spotify doesn't provide YouTube Music browseId
+        artists = artists,
+        albumId = null, // Spotify doesn't provide YouTube Music browseId
+        albumName = this.album?.name,
+        isVideo = this.isEpisode,
+        isVideoOrigin = false,
+        spotifyUri = this.uri,
+        spotifyContextUri = contextUri, // Context URI from PlayerContext subscription
+        spotifyContextIndex = contextIndex, // Context index tracked separately
+        isExplicit = null, // Spotify SDK Track doesn't provide explicit flag
+    )
+}
+
+/**
+ * Formats milliseconds to M:SS format (e.g., 210000ms -> "3:30").
+ */
+private fun formatDuration(ms: Long): String {
+    if (ms <= 0) return ""
+    val totalSeconds = ms / 1000
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "%d:%02d".format(Locale.ROOT, minutes, seconds)
+}
+
+/**
+ * Carga asíncrona de portada Spotify y expone un StateFlow para la UI.
+ * Maneja cancelación automática al cambiar de pista, deduplicación,
+ * y previene que respuestas antiguas sobrescriban la portada actual.
+ * Utiliza la abstracción multiplataforma SpotifyCoverLoader y el modelo compartido
+ * (ByteArray en lugar de Android Bitmap para evitar contaminación multiplataforma).
+ *
+ * @param scope CoroutineScope del ciclo de vida del componente (p.ej., rememberCoroutineScope)
+ * @param coverLoader Cargador de portadas que usa SpotifyRemoteController e ImagesApi
+ * @param spotifyUri Spotify URI de la pista actual (fuente de verdad para invalidación)
+ * @return StateFlow con el estado de carga actual usando el contrato compartido
+ */
+@Composable
+fun rememberSpotifyCoverState(
+    scope: CoroutineScope,
+    coverLoader: SpotifyCoverLoader,
+    spotifyUri: String
+): StateFlow<SpotifyCoverState> {
+    val state = remember { MutableStateFlow<SpotifyCoverState>(SpotifyCoverState.Empty) }
+    val currentUri by remember { mutableStateOf<String?>(spotifyUri) }
+    val job = remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(spotifyUri) {
+        val uri = spotifyUri
+        currentUri.value = uri
+
+        if (uri == null) {
+            state.value = SpotifyCoverState.Empty
+            return@LaunchedEffect
+        }
+
+        // Marcar como cargando
+        state.value = SpotifyCoverState.Loading(uri)
+
+        // Cancel any previous job before starting a new one
+        job.value?.cancel()
+
+        job.value = scope.launch {
+            try {
+                val cover: com.music.bitchord.data.model.SpotifyCover? = coverLoader.loadCover(uri)
+                // Solo actualizar si la URI no ha cambiado (previene race condition)
+                if (currentUri.value == uri) {
+                    if (cover != null) {
+                        state.value = SpotifyCoverState.Loaded(cover)
+                    } else {
+                        state.value = SpotifyCoverState.Empty
+                    }
+                }
+            } catch (e: Exception) {
+                if (currentUri.value == uri) {
+                    state.value = SpotifyCoverState.Error(uri, e)
+                }
+            }
+        }
+    }
+
+    // Use DisposableEffect to cancel the job when the composable leaves the composition
+    DisposableEffect(Unit) {
+        onDispose {
+            job.value?.cancel()
+        }
+    }
+
+    return state
+}
+
+/**
+ * Convierte un Bitmap en un modelo compatible con Coil AsyncImage.
+ * Útil para integrar Bitmap de ImagesApi con el pipeline de Coil.
+ */
+@Composable
+fun rememberBitmapModel(bitmap: Bitmap?): Any? {
+    return remember(bitmap) { bitmap }
 }

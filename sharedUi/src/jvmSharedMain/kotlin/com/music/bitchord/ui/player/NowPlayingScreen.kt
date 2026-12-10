@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.Constraints
 import com.music.bitchord.ui.graphics.FADE_CURVE_STOPS
 import com.music.bitchord.ui.graphics.smootherStep
+import com.music.bitchord.data.model.SpotifyCoverLoader
 import com.music.bitchord.playback.PlaybackPosition
 import com.music.bitchord.sharedui.resources.*
 
@@ -20,7 +21,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.snap
-import kotlinx.coroutines.launch
+
+
 import kotlinx.coroutines.channels.Channel
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -69,6 +71,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -947,6 +950,10 @@ fun NowPlayingScreen(
      * the sheet is the caller's business.
      */
     onListenTogether: () -> Unit,
+    /**
+     * Spotify cover loader abstraction for multiplatform compatibility.
+     */
+    spotifyCoverLoader: com.music.bitchord.data.model.SpotifyCoverLoader? = null,
     lyrics: List<LyricLine>?,
     lyricsSource: LyricsSource?,
     lyricsProviderStates: Map<LyricsSource, LyricsProviderState>,
@@ -3859,64 +3866,36 @@ fun NowPlayingScreen(
                                 AutoMixIncomingStill(
                                     heroIncomingStill, pair::reveal, pair.generation, polish = !stillMoving,
                                 )
-                            } else AutoMixPlayerCover(
-                                // Decode at the sleeve's *expanded* size, always.
-                                // Coil otherwise sizes the decode to however large
-                                // this is when the request goes out — and changing
-                                // track from the queue does that while the sleeve is
-                                // collapsed to a thumbnail, leaving a thumbnail-sized
-                                // bitmap to be blown back up when the queue closes.
-                                // Skipping tracks with the transport keeps it sharp
-                                // only because the sleeve happens to be full size at
-                                // that moment.
-                                //
-                                // Asked for at the source's own size rather than the
-                                // sleeve's: the banner is taller than the card is
-                                // wide, and the one bitmap has to serve both shapes
-                                // with nothing to upscale between them.
-                                art = art,
-                                frames = autoMixFrames.baseUnderCanvas(pair),
-                                // TextureView-backed canvas frames can arrive
-                                // before Coil has decoded the sleeve. Alpha alone
-                                // doesn't hide this layer for that window: a
-                                // TextureView composites through its own hardware
-                                // layer, and on some devices that layer wins the
-                                // stacking order against a sibling Compose layer
-                                // even when that layer's alpha is zero — so the
-                                // still image's empty placeholder still shows
-                                // through, above a perfectly healthy animated
-                                // cover. Skipping the draw call outright leaves
-                                // nothing there to composite, in the wrong order
-                                // or otherwise; the request stays mounted so
-                                // loading still finishes in the background and
-                                // [PlayerArtwork.loaded] still flips the moment it does.
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .drawWithContent {
-                                        if (heroMode && pair?.liveOutgoing == true && !stillTakesOver()) return@drawWithContent
-                                        if (staticCanvasMix) {
-                                            drawContent()
-                                            return@drawWithContent
-                                        }
-                                        val frame = still()
-                                        if (frame == null) {
-                                            if (coverLoaded() || !canvasRendered) drawContent()
-                                        } else if (
-                                            // The clip's still in place of the cover —
-                                            // see [stillTakesOver] — and, for the reason
-                                            // above, drawn only while it can be seen.
-                                            stillTakesOver() || !canvasRendered ||
-                                            (heroMode && canvasCover.floatValue < 1f)
-                                        ) {
-                                            if (canvas?.source == CanvasSource.APPLE && stillTakesOver() && coverLoaded()) {
+                            } else if (song.isSpotifyTrack && spotifyCoverLoader != null) {
+                                SpotifyAutoMixPlayerCover(
+                                    spotifyUri = song.spotifyUri!!,
+                                    coverLoader = spotifyCoverLoader,
+                                    frames = autoMixFrames.baseUnderCanvas(pair),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .drawWithContent {
+                                            if (heroMode && pair?.liveOutgoing == true && !stillTakesOver()) return@drawWithContent
+                                            if (staticCanvasMix) {
                                                 drawContent()
-                                                drawCropped(frame.image, alpha = clipTransitionAlpha())
-                                            } else {
-                                                drawCropped(frame.image)
+                                                return@drawWithContent
                                             }
-                                        }
-                                    },
-                            )
+                                            val frame = still()
+                                            if (frame == null) {
+                                                if (coverLoaded() || !canvasRendered) drawContent()
+                                            } else if (
+                                                stillTakesOver() || !canvasRendered ||
+                                                (heroMode && canvasCover.floatValue < 1f)
+                                            ) {
+                                                if (canvas?.source == CanvasSource.APPLE && stillTakesOver() && coverLoaded()) {
+                                                    drawContent()
+                                                    drawCropped(frame.image, alpha = clipTransitionAlpha())
+                                                } else {
+                                                    drawCropped(frame.image)
+                                                }
+                                            }
+                                        },
+                                )
+                            } else AutoMixPlayerCover(
 
                             // Where the clip plays when it can't have the banner:
                             // inside the same clip as the still art, taking the

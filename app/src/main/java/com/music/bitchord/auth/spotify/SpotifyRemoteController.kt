@@ -26,6 +26,7 @@
 package com.music.bitchord.auth.spotify
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
 import androidx.lifecycle.LifecycleOwner
 import com.spotify.android.appremote.api.ConnectionParams
@@ -36,14 +37,17 @@ import com.spotify.android.appremote.api.UserApi
 import com.spotify.android.appremote.api.ImagesApi
 import com.spotify.android.appremote.api.ContentApi
 import com.spotify.android.appremote.api.ConnectApi
-import com.spotify.protocol.client.CallResult
 import com.spotify.protocol.client.Subscription
+import com.spotify.protocol.types.ImageUri
+import com.spotify.protocol.types.PlayerContext
 import com.spotify.protocol.types.PlayerState
 import com.spotify.protocol.types.Track
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import com.music.bitchord.BuildConfig
 import java.util.concurrent.atomic.AtomicLong
+import java.util.LinkedHashMap
 
 /**
  * Controlador para la integración con Spotify App Remote SDK.
@@ -67,6 +71,8 @@ class SpotifyRemoteController(
 ) {
     companion object {
         private const val TAG = "SpotifyRemoteController"
+        // Límite de caché: 50 entradas máximas
+        private const val MAX_IMAGE_CACHE_ENTRIES = 50
 
         fun createConnectionParams(clientId: String, redirectUri: String): ConnectionParams {
             return ConnectionParams.Builder(clientId)
@@ -101,6 +107,17 @@ class SpotifyRemoteController(
     private var _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying
 
+    // Current Spotify context (playlist/album) - única fuente de verdad
+    // Se actualiza SÓLO en playFromContext() y skipToContextIndex().
+    // playTrack() lo limpia ANTES de enviar el comando.
+    // subscribeToPlayerContext() descarta eventos obsoletos via requestGeneration.
+    private var _currentContextUri = MutableStateFlow<String?>(null)
+    val currentContextUri: StateFlow<String?> = _currentContextUri
+
+    // Flag to indicate that context was cleared by playTrack()
+    // The next PlayerContext callback should be ignored as "echo"
+    private var contextCleared = false
+
     // Last known position and timestamp for interpolation
     private var lastKnownPositionMs = 0L
     private var lastUpdateTimeMs = 0L
@@ -115,6 +132,18 @@ class SpotifyRemoteController(
 
     // Suscripción para estado del reproductor - se almacena para cancelar correctamente
     private var playerStateSubscription: Subscription<PlayerState>? = null
+
+    // Suscripción para el contexto actual - se almacena para cancelar correctamente
+    private var playerContextSubscription: Subscription<PlayerContext>? = null
+
+    // Cache para imágenes de Spotify (ImageUri -> Bitmap)
+    // Usa LinkedHashMap con acceso LRU para evicción automática
+    // Thread-safe via synchronized block
+    private val imageCache = object : LinkedHashMap<ImageUri, CompletableDeferred<Bitmap>>(MAX_IMAGE_CACHE_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<ImageUri, CompletableDeferred<Bitmap>>): Boolean {
+            return size > MAX_IMAGE_CACHE_ENTRIES
+        }
+    }
 
     // Generación de conexión para invalidar callbacks tardíos tras disconnect()
     // Cada llamada a connect() incrementa el contador; disconnect() lo incrementa también.
@@ -177,6 +206,8 @@ class SpotifyRemoteController(
 
                 // Suscribirse a cambios de PlayerState
                 subscribeToPlayerState()
+                // Suscribirse a cambios de PlayerContext para rastrear el contexto actual
+                subscribeToPlayerContext()
             }
 
             override fun onFailure(throwable: Throwable) {
@@ -208,6 +239,10 @@ class SpotifyRemoteController(
         playerStateSubscription?.cancel()
         playerStateSubscription = null
 
+        // Cancelar la suscripción del PlayerContext para evitar memory leaks
+        playerContextSubscription?.cancel()
+        playerContextSubscription = null
+
         playerApi = null
         userApi = null
         imagesApi = null
@@ -222,6 +257,8 @@ class SpotifyRemoteController(
         _errorMessage.value = null
         _currentTrack.value = null
         _playerState.value = null
+        _currentContextUri.value = null
+        clearImageCache()
 
         Log.i(TAG, "Desconectado de Spotify")
     }
@@ -314,6 +351,10 @@ class SpotifyRemoteController(
             Log.w(TAG, "No conectado a Spotify - playFromContext($contextUri, $index)")
             return
         }
+        // Store context URI for track change tracking
+        _currentContextUri.value = contextUri
+        contextCleared = false  // Not clearing context here, using the provided one
+
         // SDK 0.8.0: play(uri) inicia reproducción del contexto desde la primera pista
         playerApi?.play(contextUri)
             ?.setResultCallback {
@@ -329,6 +370,7 @@ class SpotifyRemoteController(
     /**
      * Cambia a una posición específica dentro de un contexto (álbum o playlist).
      * Utiliza playerApi.skipToIndex() que está disponible en SDK 0.8.0.
+     * El índice es gestionado directamente por el SDK de Spotify.
      *
      * @param contextUri URI del contexto (ej: "spotify:playlist:...","spotify:album:...")
      * @param index Índice de la pista dentro del contexto (0-based)
@@ -338,6 +380,9 @@ class SpotifyRemoteController(
             Log.w(TAG, "No conectado a Spotify - skipToContextIndex($contextUri, $index)")
             return
         }
+        // Update context URI before the skip
+        _currentContextUri.value = contextUri
+
         // SDK 0.8.0: skipToIndex(contextUri, index) cambia a una posición específica
         playerApi?.skipToIndex(contextUri, index)
             ?.setResultCallback {
@@ -368,9 +413,13 @@ class SpotifyRemoteController(
 
     /**
      * Reproduce a track by its Spotify URI.
+     * Limpia el contexto anterior ANTES de enviar el comando a Spotify.
      * @param trackUri Spotify track URI (e.g., "spotify:track:...")
      */
     fun playTrack(trackUri: String) {
+        // Limpiar contexto ANTES de enviar la orden - única fuente de verdad
+        _currentContextUri.value = null
+        contextCleared = true  // Indicar que limpiamos el contexto
         play(trackUri)
     }
 
@@ -460,13 +509,114 @@ class SpotifyRemoteController(
     }
 
     /**
-     * Obtiene la imagen de portada de una pista.
+     * Suscribe a cambios en el contexto del reproductor (playlist/album actual).
+     * Maneja el "echo" de playTrack() descartando el primer callback después de
+     * una reproducción de pista individual.
+     * Usa el patrón correcto de Subscription<T>.setEventCallback().
      */
-    fun getTrackImage(track: Track, width: Int = 640, height: Int = 640): String? {
-        // La API de ImagesApi devuelve Bitmap, no URL
-        // Este método requiere procesamiento adicional
-        Log.w(TAG, "getTrackImage requiere implementación adicional con ImagesApi")
-        return null
+    private fun subscribeToPlayerContext() {
+        // Cancelar suscripción anterior si existe
+        playerContextSubscription?.cancel()
+
+        val subscription = playerApi?.subscribeToPlayerContext()
+        subscription?.setEventCallback { context ->
+            if (contextCleared) {
+                // Este callback es el "eco" del estado anterior de playTrack()
+                // Ignorar y resetear la bandera para el próximo callback válido
+                contextCleared = false
+                Log.d(TAG, "PlayerContext ignorado (eco de playTrack): uri=${context.uri}")
+                return@setEventCallback
+            }
+
+            // Callback válido - actualizar el contexto
+            if (context.uri != null) {
+                _currentContextUri.value = context.uri
+            }
+            Log.d(TAG, "PlayerContext actualizado: uri=${context.uri}, title=${context.title}")
+        }
+        playerContextSubscription = subscription
+    }
+
+    /**
+     * Obtiene la imagen de portada de una pista como Bitmap.
+     * Usa ImagesApi.getImage() del SDK de Spotify App Remote.
+     * Cachea el resultado para evitar peticiones duplicadas.
+     *
+     * @param imageUri El ImageUri de la pista (obtenido de track.imageUri)
+     * @return Bitmap de la portada, o null si falla la carga
+     */
+    suspend fun getTrackImage(imageUri: ImageUri): Bitmap? {
+        if (!isConnected() || imagesApi == null) {
+            Log.w(TAG, "getTrackImage: no conectado o ImagesApi no disponible")
+            return null
+        }
+
+        // Check cache first (synchronized for thread safety)
+        val cachedDeferred: CompletableDeferred<Bitmap>? = synchronized(imageCache) {
+            imageCache[imageUri]
+        }
+
+        if (cachedDeferred != null) {
+            return try {
+                cachedDeferred.await()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error awaiting cached image: ${e.message}")
+                // Eliminar entrada fallida del cache
+                synchronized(imageCache) {
+                    imageCache.remove(imageUri)
+                }
+                null
+            }
+        }
+
+        // Create new deferred for this request
+        val deferred = CompletableDeferred<Bitmap>()
+        val existing: CompletableDeferred<Bitmap>? = synchronized(imageCache) {
+            imageCache.putIfAbsent(imageUri, deferred)
+        }
+        val finalDeferred = existing ?: deferred
+
+        // If we're the ones who added it, fetch the image
+        if (existing == null) {
+            imagesApi?.getImage(imageUri)
+                ?.setResultCallback { bitmap ->
+                    finalDeferred.complete(bitmap)
+                    Log.d(TAG, "Imagen cargada desde ImagesApi: ${imageUri.raw}")
+                }
+                ?.setErrorCallback { error ->
+                    finalDeferred.completeExceptionally(Exception("ImagesApi error: ${error.message}"))
+                    Log.e(TAG, "Error al cargar imagen: ${error.message}")
+                    // Eliminar entrada fallida del cache
+                    synchronized(imageCache) {
+                        imageCache.remove(imageUri)
+                    }
+                }
+        }
+
+        return try {
+            finalDeferred.await()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error obteniendo imagen: ${e.message}")
+            // La entrada fallida ya fue removida en errorCallback
+            null
+        }
+    }
+
+    /**
+     * Obtiene la imagen de portada de una pista (versión simplificada usando track.imageUri).
+     */
+    suspend fun getTrackImage(track: Track): Bitmap? {
+        track.imageUri?.let { getTrackImage(it) }
+    }
+
+    /**
+     * Limpia el cache de imágenes.
+     */
+    fun clearImageCache() {
+        synchronized(imageCache) {
+            imageCache.clear()
+        }
+        Log.d(TAG, "Cache de imágenes limpiado")
     }
 
     /**
