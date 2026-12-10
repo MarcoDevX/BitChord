@@ -25,6 +25,8 @@ import androidx.media3.session.MediaController
 import com.music.bitchord.auth.spotify.SpotifyRemoteController
 import com.music.bitchord.data.model.SpotifyCoverLoader
 import com.music.bitchord.data.model.SpotifyCover
+import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.ArtistRef
 import com.music.bitchord.data.model.SpotifyCoverState
 import com.music.bitchord.playback.PlaybackPosition
 import com.spotify.protocol.types.Artist
@@ -35,7 +37,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.DisposableEffect
 import java.util.Locale
 
 /**
@@ -687,7 +691,6 @@ private fun formatDuration(ms: Long): String {
  * @param spotifyUri Spotify URI de la pista actual (fuente de verdad para invalidación)
  * @return StateFlow con el estado de carga actual usando el contrato compartido
  */
-@Composable
 @Composable
 fun rememberSpotifyCoverState(
     scope: CoroutineScope,
