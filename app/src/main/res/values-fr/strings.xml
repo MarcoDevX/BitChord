@@ -1648,5 +1648,5 @@
     <string name="spotify_remote_player_controls">Commandes du joueur</string>
     <string name="spotify_remote_playing">En cours</string>
     <string name="spotify_remote_prev">Précédent</string>
-    <string name="spotify_remote_refresh_state">Actualiser l'état</string>
+    <string name="spotify_remote_refresh_state">Actualiser l\'état</string>
 </resources>
