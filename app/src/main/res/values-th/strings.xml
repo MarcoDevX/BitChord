@@ -1596,4 +1596,28 @@
     <string name="replay_year_summary_minutes">จำนวนนาทีที่ฟัง</string>
     <string name="replay_year_mute">ปิดเสียงสตอรี่</string>
     <string name="replay_year_unmute">เปิดเสียงสตอรี่</string>
+
+    <!-- Spotify Remote -->
+    <string name="spotify_remote_debug">ทดสอบ Spotify Remote</string>
+    <string name="spotify_remote_debug_title">ทดสอบ Spotify App Remote</string>
+    <string name="spotify_remote_debug_subtitle">ทดสอบและดีบักการเชื่อมต่อ Spotify App Remote</string>
+    <string name="spotify_remote_connection_status">สถานะการเชื่อมต่อ</string>
+    <string name="spotify_remote_connected">เชื่อมต่อกับ Spotify</string>
+    <string name="spotify_remote_disconnected">ตัดการเชื่อมต่อ</string>
+    <string name="spotify_remote_connecting">กำลังเชื่อมต่อ...</string>
+    <string name="spotify_remote_connect">เชื่อมต่อ</string>
+    <string name="spotify_remote_disconnect">ตัดการเชื่อมต่อ</string>
+    <string name="spotify_remote_player_controls">ควบคุมผู้เล่น</string>
+    <string name="spotify_remote_playing">กำลังเล่น</string>
+    <string name="spotify_remote_paused">หยุดชั่วคราว</string>
+    <string name="spotify_remote_current_track">เพลงปัจจุบัน</string>
+    <string name="spotify_remote_no_track_selected">ไม่มีเพลงที่เลือก</string>
+    <string name="spotify_remote_clear_credentials">ล้างข้อมูลรับรอง</string>
+    <string name="spotify_remote_advanced_controls">ควบคุมขั้นสูง</string>
+    <string name="spotify_remote_refresh_state">อัพเดทสถานะ</string>
+    <string name="spotify_remote_advanced_controls_subtitle">ตัวเลือกดีบักสำหรับ Spotify App Remote</string>
+    <string name="spotify_remote_play">เล่น</string>
+    <string name="spotify_remote_pause">หยุดชั่วคราว</string>
+    <string name="spotify_remote_prev">เพลงก่อนหน้า</string>
+    <string name="spotify_remote_next">เพลงถัดไป</string>
 </resources>

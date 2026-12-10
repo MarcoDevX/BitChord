@@ -1629,4 +1629,28 @@
     <string name="replay_year_summary_minutes">דקות האזנה</string>
     <string name="replay_year_mute">השתקת הסיפור</string>
     <string name="replay_year_unmute">ביטול השתקת הסיפור</string>
+
+    <!-- Spotify Remote -->
+    <string name="spotify_remote_debug">דיבג Spotify Remote</string>
+    <string name="spotify_remote_debug_title">דיבג Spotify App Remote</string>
+    <string name="spotify_remote_debug_subtitle">לבדוק ולתקן את חיבור Spotify App Remote</string>
+    <string name="spotify_remote_connection_status">סטטוס חיבור</string>
+    <string name="spotify_remote_connected">מחובר ל-Spotify</string>
+    <string name="spotify_remote_disconnected">מנותק</string>
+    <string name="spotify_remote_connecting">מתחבר...</string>
+    <string name="spotify_remote_connect">להתחבר</string>
+    <string name="spotify_remote_disconnect">לנתק</string>
+    <string name="spotify_remote_player_controls">בקרות נגן</string>
+    <string name="spotify_remote_playing">נגן פועל</string>
+    <string name="spotify_remote_paused">מוקפא</string>
+    <string name="spotify_remote_current_track">שיר נוכחי</string>
+    <string name="spotify_remote_no_track_selected">לא נבחר שיר</string>
+    <string name="spotify_remote_clear_credentials">נקה אישורים</string>
+    <string name="spotify_remote_advanced_controls">בקרות מתקדמות</string>
+    <string name="spotify_remote_refresh_state">עדכן מצב</string>
+    <string name="spotify_remote_advanced_controls_subtitle">אפשרויות מתקדמות עבור Spotify App Remote</string>
+    <string name="spotify_remote_play">נגן</string>
+    <string name="spotify_remote_pause">השהה</string>
+    <string name="spotify_remote_prev">קדימה</string>
+    <string name="spotify_remote_next">אחרי</string>
 </resources>

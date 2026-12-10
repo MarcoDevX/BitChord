@@ -1591,4 +1591,28 @@
     <string name="replay_year_summary_minutes">再生時間（分）</string>
     <string name="replay_year_mute">ストーリーをミュート</string>
     <string name="replay_year_unmute">ストーリーのミュートを解除</string>
+
+    <!-- Spotify Remote -->
+    <string name="spotify_remote_debug">Spotify Remote デバッグ</string>
+    <string name="spotify_remote_debug_title">Spotify App Remote デバッグ</string>
+    <string name="spotify_remote_debug_subtitle">Spotify App Remote 接続のテストとデバッグ</string>
+    <string name="spotify_remote_connection_status">接続状態</string>
+    <string name="spotify_remote_connected">Spotify に接続</string>
+    <string name="spotify_remote_disconnected">切断</string>
+    <string name="spotify_remote_connecting">接続中...</string>
+    <string name="spotify_remote_connect">接続</string>
+    <string name="spotify_remote_disconnect">切断</string>
+    <string name="spotify_remote_player_controls">プレーヤー コントロール</string>
+    <string name="spotify_remote_playing">再生中</string>
+    <string name="spotify_remote_paused">一時停止</string>
+    <string name="spotify_remote_current_track">現在のトラック</string>
+    <string name="spotify_remote_no_track_selected">トラックが選択されていません</string>
+    <string name="spotify_remote_clear_credentials">資格情報のクリア</string>
+    <string name="spotify_remote_advanced_controls">高度なコントロール</string>
+    <string name="spotify_remote_refresh_state">状態の更新</string>
+    <string name="spotify_remote_advanced_controls_subtitle">Spotify App Remote のデバッグ オプション</string>
+    <string name="spotify_remote_play">再生</string>
+    <string name="spotify_remote_pause">一時停止</string>
+    <string name="spotify_remote_prev">前のトラック</string>
+    <string name="spotify_remote_next">次のトラック</string>
 </resources>

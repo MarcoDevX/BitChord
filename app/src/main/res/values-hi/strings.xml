@@ -1619,4 +1619,28 @@
     <string name="replay_year_summary_minutes">सुने गए मिनट</string>
     <string name="replay_year_mute">स्टोरी म्यूट करें</string>
     <string name="replay_year_unmute">स्टोरी अनम्यूट करें</string>
+
+    <!-- Spotify Remote -->
+    <string name="spotify_remote_debug">Spotify Remote डिबग</string>
+    <string name="spotify_remote_debug_title">Spotify App Remote डिबग</string>
+    <string name="spotify_remote_debug_subtitle">Spotify App Remote कनेक्शन का परीक्षण और डिबग</string>
+    <string name="spotify_remote_connection_status">कनेक्शन की स्थिति</string>
+    <string name="spotify_remote_connected">Spotify से जुड़ा हुआ</string>
+    <string name="spotify_remote_disconnected">डिस्कनेक्टेड</string>
+    <string name="spotify_remote_connecting">कनेक्ट हो रहा है...</string>
+    <string name="spotify_remote_connect">कनेक्ट</string>
+    <string name="spotify_remote_disconnect">डिस्कनेक्ट</string>
+    <string name="spotify_remote_player_controls">प्लेयर कंट्रोल्स</string>
+    <string name="spotify_remote_playing">प्ले हो रहा है</string>
+    <string name="spotify_remote_paused">पॉज किया गया</string>
+    <string name="spotify_remote_current_track">वर्तमान ट्रैक</string>
+    <string name="spotify_remote_no_track_selected">कोई ट्रैक seleccionado</string>
+    <string name="spotify_remote_clear_credentials">क्रेडेंशियल्स साफ़ करें</string>
+    <string name="spotify_remote_advanced_controls">एडवांस्ड कंट्रोल्स</string>
+    <string name="spotify_remote_refresh_state">स्टेट को रिफ्रेश करें</string>
+    <string name="spotify_remote_advanced_controls_subtitle">Spotify App Remote के लिए डिबग विकल्प</string>
+    <string name="spotify_remote_play">प्ले</string>
+    <string name="spotify_remote_pause">पॉज</string>
+    <string name="spotify_remote_prev">पिछला</string>
+    <string name="spotify_remote_next">अगला</string>
 </resources>

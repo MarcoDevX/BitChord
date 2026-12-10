@@ -1619,4 +1619,28 @@
     <string name="replay_year_summary_minutes">Gehörte Minuten</string>
     <string name="replay_year_mute">Story stummschalten</string>
     <string name="replay_year_unmute">Story-Ton einschalten</string>
+
+    <!-- Spotify Remote -->
+    <string name="spotify_remote_debug">Spotify Remote Debug</string>
+    <string name="spotify_remote_debug_title">Spotify App Remote Debug</string>
+    <string name="spotify_remote_debug_subtitle">Spotify App Remote testen und debuggen</string>
+    <string name="spotify_remote_connection_status">Verbindungsstatus</string>
+    <string name="spotify_remote_connected">Mit Spotify verbunden</string>
+    <string name="spotify_remote_disconnected">Getrennt</string>
+    <string name="spotify_remote_connecting">Wird verbunden...</string>
+    <string name="spotify_remote_connect">Verbinden</string>
+    <string name="spotify_remote_disconnect">Trennen</string>
+    <string name="spotify_remote_player_controls">Steuerung</string>
+    <string name="spotify_remote_playing">Wiedergabe</string>
+    <string name="spotify_remote_paused">Pause</string>
+    <string name="spotify_remote_current_track">Aktueller Track</string>
+    <string name="spotify_remote_no_track_selected">Kein Track ausgewählt</string>
+    <string name="spotify_remote_clear_credentials">Anmeldedaten löschen</string>
+    <string name="spotify_remote_advanced_controls">Erweiterte Steuerung</string>
+    <string name="spotify_remote_refresh_state">Status aktualisieren</string>
+    <string name="spotify_remote_advanced_controls_subtitle">Erweiterte Optionen für Spotify App Remote</string>
+    <string name="spotify_remote_play">Wiedergabe</string>
+    <string name="spotify_remote_pause">Pause</string>
+    <string name="spotify_remote_prev">Vorheriger Track</string>
+    <string name="spotify_remote_next">Nächster Track</string>
 </resources>

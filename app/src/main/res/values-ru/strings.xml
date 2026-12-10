@@ -1663,4 +1663,28 @@
     <string name="replay_year_summary_minutes">Минут прослушано</string>
     <string name="replay_year_mute">Выключить звук истории</string>
     <string name="replay_year_unmute">Включить звук истории</string>
+
+    <!-- Spotify Remote -->
+    <string name="spotify_remote_debug">Диагностика Spotify Remote</string>
+    <string name="spotify_remote_debug_title">Диагностика Spotify App Remote</string>
+    <string name="spotify_remote_debug_subtitle">Тестирование и диагностика подключения Spotify App Remote</string>
+    <string name="spotify_remote_connection_status">Статус подключения</string>
+    <string name="spotify_remote_connected">Подключено к Spotify</string>
+    <string name="spotify_remote_disconnected">Отключено</string>
+    <string name="spotify_remote_connecting">Подключение...</string>
+    <string name="spotify_remote_connect">Подключиться</string>
+    <string name="spotify_remote_disconnect">Отключиться</string>
+    <string name="spotify_remote_player_controls">Управление воспроизведением</string>
+    <string name="spotify_remote_playing">Воспроизведение</string>
+    <string name="spotify_remote_paused">Приостановлено</string>
+    <string name="spotify_remote_current_track">Текущий трек</string>
+    <string name="spotify_remote_no_track_selected">Трек не выбран</string>
+    <string name="spotify_remote_clear_credentials">Очистить учетные данные</string>
+    <string name="spotify_remote_advanced_controls">Продвинутое управление</string>
+    <string name="spotify_remote_refresh_state">Обновить состояние</string>
+    <string name="spotify_remote_advanced_controls_subtitle">Диагностические опции для Spotify App Remote</string>
+    <string name="spotify_remote_play">Воспроизвести</string>
+    <string name="spotify_remote_pause">Пауза</string>
+    <string name="spotify_remote_prev">Предыдущий</string>
+    <string name="spotify_remote_next">Следующий</string>
 </resources>
