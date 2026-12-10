@@ -40,8 +40,8 @@ class SpotifyTrackToSongTest {
             name,
             uri,
             imageUri,
-            isEpisode = false,
-            isPodcast = false
+            false,
+            false
         )
     }
 
@@ -66,7 +66,7 @@ class SpotifyTrackToSongTest {
     }
 
     @Test
-    fun `toSong preserves duration in M:SS format`() {
+    fun `toSong preserves duration in minutes and seconds format`() {
         val track = createTrack(duration = 210000L) // 3:30
         val song = track.toSong()
         assertEquals("3:30", song.durationText)
