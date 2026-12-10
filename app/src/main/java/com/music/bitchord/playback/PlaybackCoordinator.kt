@@ -688,43 +688,61 @@ private fun formatDuration(ms: Long): String {
  * @return StateFlow con el estado de carga actual usando el contrato compartido
  */
 @Composable
+@Composable
 fun rememberSpotifyCoverState(
     scope: CoroutineScope,
-    coverLoader: SpotifyCoverLoader,
-    spotifyUri: String
+    coverLoader: SpotifyCoverLoader?,
+    spotifyUri: String?
 ): StateFlow<SpotifyCoverState> {
     val state = remember { MutableStateFlow<SpotifyCoverState>(SpotifyCoverState.Empty) }
-    val currentUri by remember { mutableStateOf<String?>(spotifyUri) }
+    var currentUri by remember { mutableStateOf<String?>(spotifyUri) }
     val job = remember { mutableStateOf<Job?>(null) }
+    var generation = remember { mutableStateOf(0) }
 
-    LaunchedEffect(spotifyUri) {
+    LaunchedEffect(coverLoader, spotifyUri) {
+        // 1. Invalidar solicitud anterior (generation incrementada)
+        generation.value = generation.value + 1
+        val currentGen = generation.value
+
+        // 2. Actualizar URI actual (aunque sea null)
         val uri = spotifyUri
-        currentUri.value = uri
+        currentUri = uri
 
-        if (uri == null) {
+        // 3. Cancelar trabajo anterior
+        job.value?.cancel()
+        job.value = null
+
+        // 4. Comprobar loader y URI
+        if (coverLoader == null || spotifyUri == null) {
             state.value = SpotifyCoverState.Empty
             return@LaunchedEffect
         }
 
-        // Marcar como cargando
+        // 5. Si el loader/URI cambiaron (generation distinta), salir
+        if (generation.value != currentGen) {
+            return@LaunchedEffect
+        }
+
+        // 6. Establecer Loading y lanzar nuevo trabajo
         state.value = SpotifyCoverState.Loading(uri)
 
-        // Cancel any previous job before starting a new one
-        job.value?.cancel()
-
+        // 7. Lanzar nueva coroutine
         job.value = scope.launch {
             try {
                 val cover: com.music.bitchord.data.model.SpotifyCover? = coverLoader.loadCover(uri)
-                // Solo actualizar si la URI no ha cambiado (previene race condition)
-                if (currentUri.value == uri) {
+                // Comprobar que esta respuesta pertenece a la generation vigente
+                if (generation.value == currentGen) {
                     if (cover != null) {
                         state.value = SpotifyCoverState.Loaded(cover)
                     } else {
                         state.value = SpotifyCoverState.Empty
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (currentUri.value == uri) {
+                // Solo actualizar error si la solicitud sigue vigente
+                if (generation.value == currentGen) {
                     state.value = SpotifyCoverState.Error(uri, e)
                 }
             }
@@ -734,7 +752,9 @@ fun rememberSpotifyCoverState(
     // Use DisposableEffect to cancel the job when the composable leaves the composition
     DisposableEffect(Unit) {
         onDispose {
+            generation.value++
             job.value?.cancel()
+            job.value = null
         }
     }
 

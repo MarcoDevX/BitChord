@@ -551,20 +551,20 @@ internal fun MiniPlayerArtwork(
     val spotifyUri = song.spotifyUri
 
     // State for Spotify cover art loading using shared rememberSpotifyCoverState
-    val spotifyCoverState by rememberPlayback(
-        com.music.bitchord.playback.rememberSpotifyCoverState(
-            scope = rememberCoroutineScope(),
-            coverLoader = spotifyCoverLoader,
-            spotifyUri = spotifyUri!!
-        )
+    // Guard: only load if we have both a cover loader and a Spotify URI.
+    val spotifyCoverFlow = rememberSpotifyCoverState(
+        scope = rememberCoroutineScope(),
+        coverLoader = spotifyCoverLoader,
+        spotifyUri = spotifyUri
     )
+    val coverState by spotifyCoverFlow.collectAsStateWithLifecycle()
 
     val modifier = Modifier
         .fillMaxSize()
         .clip(RoundedCornerShape(ART_CORNER))
 
     when {
-        isSpotifyTrack && coverState is SpotifyCoverState.Loaded -> {
+        song.isSpotifyTrack && coverState is SpotifyCoverState.Loaded -> {
             // Render Spotify cover art via Coil with ByteArray input
             val cover = (coverState as SpotifyCoverState.Loaded).cover
             AsyncImage(
@@ -574,7 +574,7 @@ internal fun MiniPlayerArtwork(
                 modifier = modifier
             )
         }
-        isSpotifyTrack && coverState is SpotifyCoverState.Loading -> {
+        song.isSpotifyTrack && coverState is SpotifyCoverState.Loading -> {
             // Show loading indicator for Spotify cover art
             Box(
                 modifier = modifier
@@ -587,7 +587,7 @@ internal fun MiniPlayerArtwork(
                 )
             }
         }
-        isSpotifyTrack && coverState is SpotifyCoverState.Error -> {
+        song.isSpotifyTrack && coverState is SpotifyCoverState.Error -> {
             // Spotify error - fallback to YouTube artwork or show placeholder
             val youtubeModelFallback = youtubeModel
             if (youtubeModelFallback != null) {

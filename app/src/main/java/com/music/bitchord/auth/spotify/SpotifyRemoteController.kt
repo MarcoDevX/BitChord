@@ -606,7 +606,7 @@ class SpotifyRemoteController(
      * Obtiene la imagen de portada de una pista (versión simplificada usando track.imageUri).
      */
     suspend fun getTrackImage(track: Track): Bitmap? {
-        track.imageUri?.let { getTrackImage(it) }
+        return track.imageUri?.let { getTrackImage(it) }
     }
 
     /**
