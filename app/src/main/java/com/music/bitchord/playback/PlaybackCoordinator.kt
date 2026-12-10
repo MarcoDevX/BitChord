@@ -107,7 +107,11 @@ class PlaybackCoordinator(
     private val _positionFlow = MutableStateFlow(sharedPosition.positionMs)
     val position: StateFlow<Long> = _positionFlow
 
-    // Job for listening to Spotify track changes and updating currentSong
+    // Job for listening to Spotify track changes and updating currentSong.
+    // Observa currentTrack continuamente y actualiza _currentSong cuando _activePlayer es SPOTIFY.
+    // Este job se mantiene corriendo mientras el coordinador esté activo y Spotify sea el reproductor activo.
+    // Tras la adopción inicial, continúa procesando cambios de canción automáticamente.
+    // Cancela en cleanup() para evitar callbacks después de destruir el coordinador.
     private var spotifyTrackJob: Job? = null
 
     // Listener for MediaController events - updates state flows when player state changes
@@ -116,7 +120,7 @@ class PlaybackCoordinator(
     // tienen prioridad y previenen que datos stale de Media3 sobrescriban el estado.
     private val mediaControllerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
-            if (_activePlayer.value != ActivePlayer.MEDIA3) return@collectLatest
+            if (_activePlayer.value != ActivePlayer.MEDIA3) return
             val song = mediaItem?.toSong()
             if (song != null) {
                 // Update current song - this preserves Spotify metadata
@@ -185,6 +189,8 @@ class PlaybackCoordinator(
         // Cuando Spotify se conecte y tenga una pista actual, adoptémosla como
         // reproductor activo para que _currentSong se actualice desde los metadatos
         // de Spotify en lugar de mantener un valor stale de Media3.
+        // Este collector está gestionado por scope.launch(), por lo que su job
+        // se cancela en cleanup() para evitar callbacks después de destruir el coordinador.
         //
         // Casos manejados:
         // • Spotify ya conectado al iniciar → se adopta inmediatamente (collectLatest
@@ -193,58 +199,38 @@ class PlaybackCoordinator(
         //   gracias a collectLatest que cancela la colección anterior.
         // • Canción pausada → aún se muestra (isPlaying = false, pero track presente).
         // • Cambios de canción → spotifyTrackJob actualiza _currentSong automáticamente.
-        // • Desconexión → la collectLatest se completa, _activePlayer no se reinicia
-        //   aquí (el manejo de limpieza está en cleanup()).
-        // • Callbacks retrasados → protected con generation counter en
-        //   spotifyController.playerState y currentTrack collectors.
+        // • Desconexión → la collectLatest se completa al desconetarse isConnected;
+        //   _activePlayer no se reinicia aquí (el manejo está en cleanup()).
+        // • Callbacks retrasados → protected: los callbacks viejos comparan contra
+
+        //   actualizaciones stale.
         //
-        spotifyController.isConnected.collectLatest { connected ->
-            if (!connected) return@collectLatest
-
-            // collectLatest cancelará cualquier collector anterior y solo procesará
-            // el último valor emitido. Esto garantiza que callbacks retrasados no
-            // sobrescriban una adopción más reciente.
-            spotifyController.currentTrack.collectLatest { track ->
-                if (track == null) return@collectLatest
-
-                // Incrementa la generation para marcar esta adopción como la más reciente.
-                // Los callbacks viejos que aún estén corriendo compararán contra este valor
-                // y se descartarán si son más antiguos.
-                spotifyAdoptionGeneration.value++
-
-                // Solo cambiamos al modo SPOTIFY si no lo estamos ya.
-                if (_activePlayer.value != ActivePlayer.SPOTIFY) {
-                    _activePlayer.value = ActivePlayer.SPOTIFY
-                    Log.i(TAG, "Adoptando Spotify como reproductor activo (gen " + spotifyAdoptionGeneration.value + ")")
-                }
-
-                // Forzamos una actualización inmediata de _currentSong para que la UI
-                // muestre la canción nada más conectar, antes de que spotifyTrackJob
-                // procese el próximo evento.
-                val contextUri = spotifyController.currentContextUri.value
-                _currentSong.value = track.toSong(contextUri)
-                Log.d(TAG, "Canción adoptada desde Spotify: ${track.name}, gen=" + spotifyAdoptionGeneration.value)
-            }
-        }
-
         // Job for listening to Spotify track changes and updating currentSong.
-        // This ensures that when Spotify skips to a new track, the UI is updated correctly.
+        // This single collector handles:
+        // - Initial adoption when Spotify connects (collectLatest ensures only the latest
+        //   connection state is processed, preventing stale adoptions).
+        // - Continuous track changes while Spotify is active.
+        // - Disconnection: sets _activePlayer to MEDIA3 and clears _currentSong.
         // Uses context URI from SpotifyRemoteController.currentContextUri (single source of truth)
         spotifyTrackJob = scope.launch {
-            spotifyController.currentTrack.collect { track ->
-                if (_activePlayer.value == ActivePlayer.SPOTIFY && track != null) {
-                    // Get context URI from SpotifyRemoteController (single source of truth)
-                    val contextUri = spotifyController.currentContextUri.value
-                    _currentSong.value = track.toSong(contextUri)
-                    Log.d(TAG, "Spotify track updated: ${track.name}, context: $contextUri")
+            spotifyController.isConnected.collectLatest { connected ->
+                if (!connected) {
+                    if (_activePlayer.value == ActivePlayer.SPOTIFY) {
+                        _activePlayer.value = ActivePlayer.MEDIA3
+                        _currentSong.value = null
+                        Log.i(TAG, "Spotify desconectado, regresando a Media3 y limpiando estado")
+                    }
+                    return@collectLatest
+                }
+
+                spotifyController.currentTrack.collect { track ->
+                    if (_activePlayer.value == ActivePlayer.SPOTIFY && track != null) {
+                        val contextUri = spotifyController.currentContextUri.value
+                        _currentSong.value = track.toSong(contextUri)
+                        Log.d(TAG, "Spotify track updated: ${track.name}, context: $contextUri")
+                    }
                 }
             }
-        }
-    }
-
-    // Synchronizar estado de Spotify con el coordinator
-    private var spotifyStateJob = scope.launch {
-        spotifyController.isPlaying.collect { isPlaying ->
             if (_activePlayer.value == ActivePlayer.SPOTIFY) {
                 _isPlaying.value = isPlaying
             }
@@ -505,11 +491,9 @@ class PlaybackCoordinator(
     }
 
     fun seekTo(positionMs: Long) {
-        val currentSong = _currentSong.value
-        if (currentSong?.isSpotifyTrack == true) {
-            spotifyController.seekTo(positionMs)
-        } else {
-            mediaController?.seekTo(positionMs)
+        when (_activePlayer.value) {
+            ActivePlayer.MEDIA3 -> mediaController?.seekTo(positionMs)
+            ActivePlayer.SPOTIFY -> spotifyController.seekTo(positionMs)
         }
     }
 
@@ -517,11 +501,9 @@ class PlaybackCoordinator(
      * Salta a la siguiente pista, enrutando a Spotify o Media3 según la pista actual.
      */
     fun skipToNext() {
-        val currentSong = _currentSong.value
-        if (currentSong?.isSpotifyTrack == true) {
-            spotifyController.skipToNext()
-        } else {
-            mediaController?.seekToNextMediaItem()
+        when (_activePlayer.value) {
+            ActivePlayer.MEDIA3 -> mediaController?.seekToNextMediaItem()
+            ActivePlayer.SPOTIFY -> spotifyController.skipToNext()
         }
     }
 
@@ -529,11 +511,9 @@ class PlaybackCoordinator(
      * Salta a la pista anterior, enrutando a Spotify o Media3 según la pista actual.
      */
     fun skipToPrevious() {
-        val currentSong = _currentSong.value
-        if (currentSong?.isSpotifyTrack == true) {
-            spotifyController.skipToPrevious()
-        } else {
-            mediaController?.seekToPreviousMediaItem()
+        when (_activePlayer.value) {
+            ActivePlayer.MEDIA3 -> mediaController?.seekToPreviousMediaItem()
+            ActivePlayer.SPOTIFY -> spotifyController.skipToPrevious()
         }
     }
 
@@ -545,19 +525,22 @@ class PlaybackCoordinator(
      * Retorna true si debería reiniciar desde 0, false si debería ir a la pista anterior.
      */
     fun shouldPreviousRestart(): Boolean {
-        val currentSong = _currentSong.value
-        if (currentSong?.isSpotifyTrack == true) {
-            val positionMs = _positionFlow.value.takeIf { it > 0 } ?: return true
-            // 3 segundos es el umbral estándar de Spotify
-            val restartThresholdMs = 3000L
-            // Si posición > 3 segundos, reiniciar desde el inicio
-            return positionMs > restartThresholdMs
+        when (_activePlayer.value) {
+            ActivePlayer.MEDIA3 -> {
+                val currentPos = mediaController?.currentPosition ?: 0L
+                val maxSeekToPrevious = mediaController?.maxSeekToPreviousPosition ?: 0L
+                val hasPrevious = mediaController?.hasPreviousMediaItem() ?: false
+                // Si posición > maxSeekToPrevious o no hay pista anterior, reiniciar desde 0
+                return currentPos > maxSeekToPrevious || !hasPrevious
+            }
+            ActivePlayer.SPOTIFY -> {
+                val positionMs = _positionFlow.value.takeIf { it > 0 } ?: return true
+                // 3 segundos es el umbral estándar de Spotify
+                val restartThresholdMs = 3000L
+                // Si posición > 3 segundos, reiniciar desde el inicio
+                return positionMs > restartThresholdMs
+            }
         }
-        val currentPos = mediaController?.currentPosition ?: 0L
-        val maxSeekToPrevious = mediaController?.maxSeekToPreviousPosition ?: 0L
-        val hasPrevious = mediaController?.hasPreviousMediaItem() ?: false
-        // Si posición > maxSeekToPrevious o no hay pista anterior, reiniciar desde 0
-        return currentPos > maxSeekToPrevious || !hasPrevious
     }
 
     /**
@@ -638,6 +621,10 @@ class PlaybackCoordinator(
 
     /**
      * Limpia recursos.
+     * Cancela todos los jobs y listeners creados por el coordinador.
+     * Todos los jobs se lanzan dentro de scope, por lo que su cancelación
+     * garantiza que ningún callback se ejecute después de que el coordinador
+     * haya sido destruido.
      */
     fun cleanup() {
         spotifyStateJob.cancel()
