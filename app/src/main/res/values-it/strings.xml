@@ -1573,7 +1573,7 @@
     <string name="spotify_remote_disconnected">Disconnesso</string>
     <string name="spotify_remote_connecting">Connessione in corso...</string>
     <string name="spotify_remote_connect">Connetti</string>
-    <string name="spotify_remote_disconnetti">Disconnetti</string>
+    <string name="spotify_remote_disconnect">Disconnetti</string>
     <string name="spotify_remote_player_controls">Controlli giocatore</string>
     <string name="spotify_remote_playing">In riproduzione</string>
     <string name="spotify_remote_paused">In pausa</string>
