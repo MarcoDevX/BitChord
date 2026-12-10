@@ -3135,7 +3135,7 @@ private fun BitChordApp(
                             HistoryScreen(
                                 state = historyState,
                                 listState = historyListState,
-                                currentSong = currentSong,
+                                ,
                                 isPlaying = isPlaying,
                                 onSongClick = { songs, index ->
                                     playFrom(songs, index, QueueSource(historyLabel, PlaybackSourceType.HISTORY))
@@ -3480,7 +3480,7 @@ private fun BitChordApp(
                             val reordering = reorderTarget?.takeIf { it.browseId == page.browseId }
                             DetailScreen(
                                 page = page,
-                                currentSong = currentSong,
+                                ,
                                 isPlaying = isPlaying,
                                 listState = pageDetailListState,
                                 activeShelf = detailActiveShelf,
@@ -3596,7 +3596,7 @@ private fun BitChordApp(
                             TAB_HOME -> HomeScreen(
                                 state = visibleHomeState,
                                 listState = homeListState,
-                                currentSong = currentSong,
+                                ,
                                 isPlaying = isPlaying,
                                 title = stringResource(R.string.listen_now),
                                 signedIn = signedIn,
@@ -3700,7 +3700,7 @@ private fun BitChordApp(
                                 query = query,
                                 onQueryChange = viewModel::onQueryChange,
                                 filter = filter,
-                                currentSong = currentSong,
+                                ,
                                 isPlaying = isPlaying,
                                 onFilterChange = viewModel::onFilterChange,
                                 results = results,
@@ -4481,35 +4481,6 @@ private fun BitChordApp(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     QueueActionNoticeHost(queueNotice)
-                    currentSong?.let { song ->
-                        MiniPlayer(
-                            song = song,
-                            isPlaying = isPlaying,
-                            isLoading = playPauseBusy,
-                            animationsActive = !showNowPlaying,
-                            hazeState = hazeState,
-                            onPlayPause = {
-                                togglePlayPause()
-                            },
-                            onNext = { playbackCoordinator.skipToNext() },
-                            onPrevious = { playbackCoordinator.skipToPrevious() },
-                            onExpand = if (reducePlayerMotion) {
-                                { showNowPlaying = true }
-                            } else {
-                                playerSheetMotion::open
-                            },
-                            controlsLocked = controlsLocked,
-                            onBlockedControl = showHostOnlyNotice,
-                            dock = activeDock,
-                            pull = playerSheetMotion.takeIf { !reducePlayerMotion },
-                            modifier = Modifier.fillMaxWidth(),
-                            autoMixArtwork = miniArtwork,
-                            spotifyCoverLoader = com.music.bitchord.auth.spotify.SpotifyCoverLoaderImpl(
-                                spotifySessionViewModel.controller,
-                                rememberCoroutineScope()
-                            ),
-                        )
-                        Spacer(Modifier.height(8.dp))
                     }
                     FloatingBottomBar(
                         tabs = tabs,
@@ -4762,7 +4733,7 @@ private fun BitChordApp(
                         shouldSkipAfterDislike(
                             previousStatus = previousStatus,
                             targetVideoId = song.videoId,
-                            currentVideoId = currentSong?.videoId,
+                            currentVideoId = song.videoId,
                         )
                     ) {
                         playbackCoordinator.skipToNext()
