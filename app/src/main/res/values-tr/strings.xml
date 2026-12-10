@@ -1582,7 +1582,7 @@
     <string name="spotify_remote_debug_title">Spotify App Remote Debug</string>
     <string name="spotify_remote_debug_subtitle">Spotify App Remote bağlantısını test et ve debug et</string>
     <string name="spotify_remote_connection_status">Bağlantı Durumu</string>
-    <string name="spotify_remote_connected">Spotify'ye Bağlı</string>
+    <string name="spotify_remote_connected">Spotify\'ye Bağlı</string>
     <string name="spotify_remote_disconnected">Bağlantı Kesildi</string>
     <string name="spotify_remote_connecting">Bağlanıyor...</string>
     <string name="spotify_remote_connect">Bağlan</string>

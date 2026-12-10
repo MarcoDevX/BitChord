@@ -1480,7 +1480,7 @@
     <string name="spotify_remote_player_controls">플레이어 컨트롤</string>
     <string name="spotify_remote_playing">재생 중</string>
     <string name="spotify_remote_paused">일시 중단</string>
-    <string name="spotify_remote_current_current_track">현재 트랙</string>
+    <string name="spotify_remote_current_track">현재 트랙</string>
     <string name="spotify_remote_no_track_selected">선택된 트랙이 없습니다</string>
     <string name="spotify_remote_clear_credentials">자격 증명 지우기</string>
     <string name="spotify_remote_advanced_controls">고급 컨트롤</string>
