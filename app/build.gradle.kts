@@ -65,6 +65,28 @@ val addonAuthServer: String = (
         ?: "https://bitchord-auth.kushagrasingh.in"
     ).trim().trimEnd('/')
 
+/*
+ * Spotify App Remote credentials.
+ *
+ * These are optional fields for the Proof of Concept integration. They can be
+ * set via local.properties or environment variables:
+ * - SPOTIFY_CLIENT_ID: The Spotify application's Client ID from the Dashboard
+ * - SPOTIFY_REDIRECT_URI: The redirect URI configured in Spotify's app settings
+ *
+ * For development/PoC, the SDK will prompt the user to authorize via the
+ * app's built-in auth flow if not set.
+ */
+val spotifyClientId: String = (
+    localProps.getProperty("SPOTIFY_CLIENT_ID")
+        ?: System.getenv("SPOTIFY_CLIENT_ID")
+        ?: ""
+    ).trim()
+val spotifyRedirectUri: String = (
+    localProps.getProperty("SPOTIFY_REDIRECT_URI")
+        ?: System.getenv("SPOTIFY_REDIRECT_URI")
+        ?: "bitchord://spotify-callback"
+    ).trim()
+
 // See the root build.gradle.kts: one version for the phone and its watch app.
 val betaSuffix = rootProject.extra["bitchordBetaSuffix"] as String
 
@@ -109,14 +131,43 @@ android {
         // the same GitHub release, told apart by file name. See
         // AppUpdateChecker.apkAssetUrl.
         buildConfigField("String", "UPDATE_APK_PREFIX", "\"BitChord-\"")
+
+        // Spotify App Remote BuildConfig fields
+        buildConfigField(
+            "String",
+            "SPOTIFY_CLIENT_ID",
+            "\"${spotifyClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        )
+        buildConfigField(
+            "String",
+            "SPOTIFY_REDIRECT_URI",
+            "\"${spotifyRedirectUri.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        )
+        // Manifest placeholders for Spotify auth library redirect URI
+        // Custom redirect URI: bitchord://spotify-callback
+        manifestPlaceholders["redirectSchemeName"] = "bitchord"
+        manifestPlaceholders["redirectHostName"] = "spotify-callback"
     }
 
+    /*
+     * Conditional ABI splitting for Spotify Remote Debug on Samsung Galaxy A06.
+     * Use -Pbitchord.targetAbi=arm64-v8a to generate single ABI APK.
+     * Otherwise, generates universal APK with all ABIs plus individual APK splits.
+     */
+    val targetAbi: String? = providers.gradleProperty("bitchord.targetAbi").orNull
     splits {
         abi {
             isEnable = true
             reset()
-            include("armeabi-v7a", "arm64-v8a", "x86_64")
-            isUniversalApk = true
+            if (targetAbi != null) {
+                // Single ABI mode: generate only the specified ABI APK
+                include(targetAbi)
+                isUniversalApk = false
+            } else {
+                // Default: all ABIs + universal APK
+                include("armeabi-v7a", "arm64-v8a", "x86_64")
+                isUniversalApk = true
+            }
         }
     }
 
@@ -171,11 +222,15 @@ android {
     buildTypes {
         debug {
             if (betaSuffix.isNotEmpty()) versionNameSuffix = "-$betaSuffix"
+            // Spotify PoC debug flag - only enabled in debug builds
+            buildConfigField("boolean", "SHOW_SPOTIFY_DEBUG_SCREEN", "true")
         }
         release {
             // Carried here too — see [betaSuffix]. A sideloaded beta is a
             // release build, and it is the one that most needs the marker.
             if (betaSuffix.isNotEmpty()) versionNameSuffix = "-$betaSuffix"
+            // Spotify PoC debug flag - disabled in release builds
+            buildConfigField("boolean", "SHOW_SPOTIFY_DEBUG_SCREEN", "false")
             /*
              * On for what it does to speed, not size. Compose is written to be
              * run through R8 — without it every composable keeps the debug-era
@@ -212,6 +267,8 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".benchmark"
             matchingFallbacks += listOf("release")
+            // Spotify PoC debug flag - disabled in benchmark builds
+            buildConfigField("boolean", "SHOW_SPOTIFY_DEBUG_SCREEN", "false")
         }
     }
     compileOptions {
@@ -448,6 +505,15 @@ dependencies {
     // turn into a real stream — see [com.music.bitchord.playback.cast.CastPlayback].
     implementation("com.google.android.gms:play-services-cast-framework:22.2.0")
     implementation("androidx.mediarouter:mediarouter:1.8.1")
+
+    // ---- Spotify App Remote (PoC): Playback control integration ----
+    // Using official AAR from Spotify SDK release v0.8.0-appremote_v2.1.0-auth
+    // Downloaded from: https://raw.githubusercontent.com/spotify/android-sdk/v0.8.0-appremote_v2.1.0-auth/app-remote-lib/spotify-app-remote-release-0.8.0.aar
+    implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
+    // Auth library for OAuth flow (from Maven Central)
+    implementation("com.spotify.android:auth:2.1.0")
+    // Gson is required by Spotify App Remote SDK for JSON serialization
+    implementation("com.google.code.gson:gson:2.10.1")
 
     // ---- The watch app (wearos/): Data Layer state out, commands in ----
     // See com.music.bitchord.wear.WearBridge. Rides on the Play services base

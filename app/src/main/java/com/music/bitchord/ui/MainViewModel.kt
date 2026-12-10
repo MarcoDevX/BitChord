@@ -3091,7 +3091,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             val tracks = runCatching {
                 SpotifyLibrary.tracks(playlistId) { soFar ->
-                    setSongs(UiState.Success(soFar.map { it.asPendingSong() }))
+                    // Pass context URI and index to asPendingSong for Spotify playback
+                    setSongs(UiState.Success(soFar.mapIndexed { index, track ->
+                        track.asPendingSong(
+                            contextUri = "spotify:playlist:$playlistId",
+                            contextIndex = index
+                        )
+                    }))
                 }
             }.getOrElse {
                 setSongs(UiState.Error(it.message ?: text(R.string.failed)))
@@ -3102,16 +3108,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val gate = Semaphore(SPOTIFY_MATCH_PARALLELISM)
+            val spotifyContextUri = "spotify:playlist:$playlistId"
             coroutineScope {
                 tracks.forEachIndexed { index, track ->
                     launch {
                         gate.withPermit {
                             if (!open()) return@withPermit
+                            // Create the pending song with Spotify identity first
+                            val pendingSong = track.asPendingSong(
+                                contextUri = spotifyContextUri,
+                                contextIndex = index
+                            )
                             val match = runCatching { SpotifyImporter.matchTrack(track) }.getOrNull()
-                            val found = match?.copy(thumbnailUrl = match.thumbnailUrl ?: track.imageUrl)
-                                ?: track.asPendingSong().let {
-                                    it.copy(videoId = SPOTIFY_MISSING_PREFIX + track.id)
+                            val found = when {
+                                match != null -> {
+                                    // YouTube match found - preserve Spotify identity
+                                    // Use match.videoId (YouTube) not pendingSong.videoId (Spotify pending)
+                                    match.copy(
+                                        videoId = match.videoId,
+                                        spotifyUri = pendingSong.spotifyUri,
+                                        spotifyContextUri = pendingSong.spotifyContextUri,
+                                        spotifyContextIndex = pendingSong.spotifyContextIndex,
+                                        thumbnailUrl = match.thumbnailUrl ?: track.imageUrl
+                                    )
                                 }
+                                else -> pendingSong.copy(videoId = SPOTIFY_MISSING_PREFIX + track.id)
+                            }
                             _detailStack.value = _detailStack.value.map { page ->
                                 val list = (page.songs as? UiState.Success<List<Song>>)?.data
                                 if (page.browseId == browseId && list != null && index < list.size) {
@@ -3125,7 +3147,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun SpotifyTrack.asPendingSong() = Song(
+    /**
+     * Converts a SpotifyTrack to a pending Song with Spotify URI and context information.
+     *
+     * @param contextUri The Spotify context URI (e.g., "spotify:playlist:...") for context-aware playback.
+     * @param contextIndex The 0-based index of this track within the context.
+     */
+    private fun SpotifyTrack.asPendingSong(
+        contextUri: String? = null,
+        contextIndex: Int? = null,
+    ) = Song(
         videoId = SPOTIFY_PENDING_PREFIX + id,
         title = title,
         artist = artist,
@@ -3134,6 +3165,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             "%d:%02d".format(ms / 60000, ms / 1000 % 60)
         },
         albumName = album,
+        spotifyUri = "spotify:track:$id",
+        spotifyContextUri = contextUri,
+        spotifyContextIndex = contextIndex,
     )
 
     /**

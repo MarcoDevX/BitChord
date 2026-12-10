@@ -149,9 +149,36 @@ data class Song(
      * non-history rows (e.g. search results, library).
      */
     val feedbackToken: String? = null,
+    /**
+     * Spotify URI for this track (e.g., "spotify:track:...") when sourced from Spotify.
+     * Preserved to enable playback via Spotify App Remote SDK instead of Media3.
+     */
+    val spotifyUri: String? = null,
+    /**
+     * Spotify context URI for the track's container (e.g., "spotify:playlist:...").
+     * Used for context-aware playback in Spotify App Remote.
+     */
+    val spotifyContextUri: String? = null,
+    /**
+     * Index of this track within the Spotify context (0-based).
+     * Used for seekToIndex when playing from a Spotify playlist/album context.
+     */
+    val spotifyContextIndex: Int? = null,
 ) {
     /** Legacy derived property: true if and only if [queueTier] is [QueueTier.AUTOPLAY]. */
     val fromAutoplay: Boolean get() = queueTier == QueueTier.AUTOPLAY
+
+    /**
+     * Checks if this track has a Spotify URI and should be played via Spotify App Remote.
+     *
+     * A track is identified as a Spotify track when [spotifyUri] is not null.
+     * This includes:
+     * - Pending tracks (videoId starts with "sp:") - not yet matched to YouTube
+     * - Matched tracks (videoId is YouTube) - Spotify URI preserved for routing
+     *
+     * When this returns true, playback should route to Spotify App Remote SDK.
+     */
+    val isSpotifyTrack: Boolean get() = spotifyUri != null
 
     /** Backward-compatibility constructor for callers passing legacy [fromAutoplay]. */
     constructor(

@@ -58,6 +58,10 @@ object ListeningRecorder {
      */
     @Synchronized
     fun onSample(song: Song, durationMs: Long) {
+        // Spotify tracks are played via Spotify App Remote SDK, not Media3.
+        // They don't go through the local player and should not be recorded.
+        if (song.isSpotifyTrack) return
+
         val now = System.currentTimeMillis()
         if (song.videoId != currentId) {
             // A new track anchors the clock and contributes nothing yet — see

@@ -1530,4 +1530,28 @@
     <string name="replay_year_summary_minutes">Số phút đã nghe</string>
     <string name="replay_year_mute">Tắt tiếng câu chuyện</string>
     <string name="replay_year_unmute">Bật tiếng câu chuyện</string>
+
+    <!-- Spotify Remote -->
+    <string name="spotify_remote_debug">Debug Spotify Remote</string>
+    <string name="spotify_remote_debug_title">Debug Spotify App Remote</string>
+    <string name="spotify_remote_debug_subtitle">Test và debug kết nối Spotify App Remote</string>
+    <string name="spotify_remote_connection_status">Trạng thái kết nối</string>
+    <string name="spotify_remote_connected">Đã kết nối với Spotify</string>
+    <string name="spotify_remote_disconnected">Ngắt kết nối</string>
+    <string name="spotify_remote_connecting">Đang kết nối...</string>
+    <string name="spotify_remote_connect">Kết nối</string>
+    <string name="spotify_remote_disconnect">Ngắt kết nối</string>
+    <string name="spotify_remote_player_controls">Cắm điều khiển player</string>
+    <string name="spotify_remote_playing">Đang phát</string>
+    <string name="spotify_remote_paused">Tạm dừng</string>
+    <string name="spotify_remote_current_track">Bài hát hiện tại</string>
+    <string name="spotify_remote_no_track_selected">Chọn bài hát nào</string>
+    <string name="spotify_remote_clear_credentials">Xóa credentials</string>
+    <string name="spotify_remote_advanced_controls">Không khuyết tán</string>
+    <string name="spotify_remote_refresh_state">Cập nhật trạng thái</string>
+    <string name="spotify_remote_advanced_controls_subtitle">Tùy chọn debug cho Spotify App Remote</string>
+    <string name="spotify_remote_play">Phát</string>
+    <string name="spotify_remote_pause">Tạm dừng</string>
+    <string name="spotify_remote_prev">Trước đó</string>
+    <string name="spotify_remote_next">Tiếp theo</string>
 </resources>

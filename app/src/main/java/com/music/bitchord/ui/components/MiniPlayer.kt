@@ -1,10 +1,12 @@
 package com.music.bitchord.ui.components
 
+import android.graphics.Bitmap
 import com.music.bitchord.R
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -29,16 +31,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import com.music.bitchord.playback.rememberSpotifyCoverState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -52,14 +59,18 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.music.bitchord.auth.spotify.SpotifyRemoteController
+import com.spotify.protocol.types.Track
 import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.SpotifyCoverLoader
+import com.music.bitchord.data.model.SpotifyCoverState
 import com.music.bitchord.data.model.artworkAt
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.playback.MusicOnlyPlayback
 import com.music.bitchord.ui.components.thumbnailBorder
 import com.music.bitchord.ui.haptics.Haptic
 import com.music.bitchord.ui.haptics.rememberHaptics
-import com.music.bitchord.playback.MusicOnlyPlayback
 import com.music.bitchord.ui.player.PlayerDock
 import com.music.bitchord.ui.player.PlayerSkipGlyph
 import com.music.bitchord.ui.player.PlayerSkipMotion
@@ -73,8 +84,10 @@ import androidx.compose.animation.core.animateDpAsState
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
 import dev.chrisbanes.haze.materials.HazeMaterials
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -370,6 +383,8 @@ fun MiniPlayer(
     animationsActive: Boolean = true,
     modifier: Modifier = Modifier,
     autoMixArtwork: (@Composable (String?, Modifier) -> Unit)? = null,
+    /** Optional Spotify controller for loading cover art via ImagesApi */
+    spotifyCoverLoader: com.music.bitchord.data.model.SpotifyCoverLoader? = null,
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val haptics = rememberHaptics()
@@ -443,7 +458,7 @@ fun MiniPlayer(
                     .thumbnailBorder(RoundedCornerShape(ART_CORNER))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                MiniPlayerArtwork(song, autoMixArtwork)
+                MiniPlayerArtwork(song, autoMixArtwork, spotifyCoverLoader)
                 // A music video keeps playing in the cover's place, cropped to
                 // it, as the web player's mini player does — the full player,
                 // when it is up, takes the picture over.
@@ -526,13 +541,100 @@ fun MiniPlayer(
 }
 
 @Composable
-internal fun MiniPlayerArtwork(song: Song, autoMixArtwork: (@Composable (String?, Modifier) -> Unit)?) {
-    val model = rememberRemoteArtworkUrl(song)?.artworkAt(ROW_ART_PX)
-    val modifier = Modifier.fillMaxSize()
-    if (autoMixArtwork != null) {
-        autoMixArtwork(model, modifier)
-    } else {
-        AsyncImage(model = model, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+internal fun MiniPlayerArtwork(
+    song: Song,
+    autoMixArtwork: (@Composable (String?, Modifier) -> Unit)?,
+    spotifyCoverLoader: com.music.bitchord.data.model.SpotifyCoverLoader? = null,
+) {
+    val youtubeModel = rememberRemoteArtworkUrl(song)?.artworkAt(ROW_ART_PX)
+
+    // Spotify URI - source of truth for cover loading invalidation
+    val spotifyUri = song.spotifyUri
+
+    // State for Spotify cover art loading using shared rememberSpotifyCoverState
+    // Guard: only load if we have both a cover loader and a Spotify URI.
+    val spotifyCoverFlow = rememberSpotifyCoverState(
+        scope = rememberCoroutineScope(),
+        coverLoader = spotifyCoverLoader,
+        spotifyUri = spotifyUri
+    )
+    val coverState by spotifyCoverFlow.collectAsStateWithLifecycle()
+
+    val modifier = Modifier
+        .fillMaxSize()
+        .clip(RoundedCornerShape(ART_CORNER))
+
+    when {
+        song.isSpotifyTrack && coverState is SpotifyCoverState.Loaded -> {
+            // Render Spotify cover art via Coil with ByteArray input
+            val cover = (coverState as SpotifyCoverState.Loaded).cover
+            AsyncImage(
+                model = cover.data,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = modifier
+            )
+        }
+        song.isSpotifyTrack && coverState is SpotifyCoverState.Loading -> {
+            // Show loading indicator for Spotify cover art
+            Box(
+                modifier = modifier
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    strokeWidth = 1.5.dp
+                )
+            }
+        }
+        song.isSpotifyTrack && coverState is SpotifyCoverState.Error -> {
+            // Spotify error - fallback to YouTube artwork or show placeholder
+            val youtubeModelFallback = youtubeModel
+            if (youtubeModelFallback != null) {
+                if (autoMixArtwork != null) {
+                    autoMixArtwork(youtubeModelFallback, modifier)
+                } else {
+                    AsyncImage(
+                        model = youtubeModelFallback,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = modifier
+                    )
+                }
+            } else {
+                // No artwork available, show placeholder
+                Box(
+                    modifier = modifier
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Spacer(Modifier.size(24.dp))
+                }
+            }
+        }
+        else -> {
+            // Non-Spotify track or Spotify track with no image - use standard YouTube Music/remote artwork loading
+            if (autoMixArtwork != null && youtubeModel != null) {
+                autoMixArtwork(youtubeModel, modifier)
+            } else if (youtubeModel != null) {
+                AsyncImage(
+                    model = youtubeModel,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = modifier
+                )
+            } else {
+                // No artwork available, show placeholder
+                Box(
+                    modifier = modifier
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Spacer(Modifier.size(24.dp))
+                }
+            }
+        }
     }
 }
 

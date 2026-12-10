@@ -1576,4 +1576,28 @@
     <string name="replay_year_summary_minutes">Dinlenen dakika</string>
     <string name="replay_year_mute">Hikâyenin sesini kapat</string>
     <string name="replay_year_unmute">Hikâyenin sesini aç</string>
+
+    <!-- Spotify Remote -->
+    <string name="spotify_remote_debug">Spotify Remote Debug</string>
+    <string name="spotify_remote_debug_title">Spotify App Remote Debug</string>
+    <string name="spotify_remote_debug_subtitle">Spotify App Remote bağlantısını test et ve debug et</string>
+    <string name="spotify_remote_connection_status">Bağlantı Durumu</string>
+    <string name="spotify_remote_connected">Spotify\'ye Bağlı</string>
+    <string name="spotify_remote_disconnected">Bağlantı Kesildi</string>
+    <string name="spotify_remote_connecting">Bağlanıyor...</string>
+    <string name="spotify_remote_connect">Bağlan</string>
+    <string name="spotify_remote_disconnect">Bağlantıyı Kes</string>
+    <string name="spotify_remote_player_controls">Çalma Kontrolü</string>
+    <string name="spotify_remote_playing">Çalıyor</string>
+    <string name="spotify_remote_paused">Duraklatıldı</string>
+    <string name="spotify_remote_current_track">Mevcut Track</string>
+    <string name="spotify_remote_no_track_selected">Seçili Track yok</string>
+    <string name="spotify_remote_clear_credentials">Kimlik Bilgilerini Temizle</string>
+    <string name="spotify_remote_advanced_controls">Gelişmiş Kontroller</string>
+    <string name="spotify_remote_refresh_state">Durumu Güncelle</string>
+    <string name="spotify_remote_advanced_controls_subtitle">Spotify App Remote için Debug Seçenekleri</string>
+    <string name="spotify_remote_play">Çal</string>
+    <string name="spotify_remote_pause">Duraklat</string>
+    <string name="spotify_remote_prev">Önceki</string>
+    <string name="spotify_remote_next">Sonraki</string>
 </resources>

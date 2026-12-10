@@ -52,6 +52,20 @@ val listenTogetherServer: String = (
         ?: "https://bitchord-listen-together.onrender.com"
     ).trim().trimEnd('/')
 
+// The TV compiles shared phone sources, including the Spotify integration.
+// TV keeps the integration unavailable at runtime but needs its SDK types and
+// BuildConfig fields on the compile classpath.
+val spotifyClientId: String = (
+    localProps.getProperty("SPOTIFY_CLIENT_ID")
+        ?: System.getenv("SPOTIFY_CLIENT_ID")
+        ?: ""
+    ).trim()
+val spotifyRedirectUri: String = (
+    localProps.getProperty("SPOTIFY_REDIRECT_URI")
+        ?: System.getenv("SPOTIFY_REDIRECT_URI")
+        ?: "bitchord://spotify-callback"
+    ).trim()
+
 /*
  * Bump this by hand before cutting each sideloaded test build ("beta2",
  * "beta3", ...) and blank it out before cutting the real release. Marks the
@@ -111,6 +125,22 @@ android {
         // the updater installs the TV app here, never the phone app. See
         // AppUpdateChecker.apkAssetUrl.
         buildConfigField("String", "UPDATE_APK_PREFIX", "\"BitChordTV-\"")
+
+        // Shared Spotify sources must compile for TV; the debug entry point
+        // stays disabled because Spotify App Remote is a phone-only PoC here.
+        buildConfigField(
+            "String",
+            "SPOTIFY_CLIENT_ID",
+            "\"${spotifyClientId.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        )
+        buildConfigField(
+            "String",
+            "SPOTIFY_REDIRECT_URI",
+            "\"${spotifyRedirectUri.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        )
+        buildConfigField("boolean", "SHOW_SPOTIFY_DEBUG_SCREEN", "false")
+        manifestPlaceholders["redirectSchemeName"] = "bitchord"
+        manifestPlaceholders["redirectHostName"] = "spotify-callback"
     }
 
     splits {
@@ -464,6 +494,11 @@ dependencies {
     // turn into a real stream — see [com.music.bitchord.playback.cast.CastPlayback].
     implementation("com.google.android.gms:play-services-cast-framework:22.2.0")
     implementation("androidx.mediarouter:mediarouter:1.8.1")
+
+    // ---- Spotify App Remote shared-source dependencies ----
+    implementation(files("../app/libs/spotify-app-remote-release-0.8.0.aar"))
+    implementation("com.spotify.android:auth:2.1.0")
+    implementation("com.google.code.gson:gson:2.10.1")
 
     // ---- Google Drive backup ----
     // The TV compiles the phone's sources, which include

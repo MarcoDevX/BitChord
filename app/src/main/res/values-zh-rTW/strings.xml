@@ -1590,4 +1590,28 @@
     <string name="replay_year_summary_minutes">收聽分鐘數</string>
     <string name="replay_year_mute">將故事靜音</string>
     <string name="replay_year_unmute">取消故事靜音</string>
+
+    <!-- Spotify Remote -->
+    <string name="spotify_remote_debug">Spotify Remote 調試</string>
+    <string name="spotify_remote_debug_title">Spotify App Remote 調試</string>
+    <string name="spotify_remote_debug_subtitle">測試和調試 Spotify App Remote 連線</string>
+    <string name="spotify_remote_connection_status">連線狀態</string>
+    <string name="spotify_remote_connected">連接 Spotify</string>
+    <string name="spotify_remote_disconnected">斷開連線</string>
+    <string name="spotify_remote_connecting">正在連線...</string>
+    <string name="spotify_remote_connect">連接</string>
+    <string name="spotify_remote_disconnect">斷開連線</string>
+    <string name="spotify_remote_player_controls">播放器控制</string>
+    <string name="spotify_remote_playing">正在播放</string>
+    <string name="spotify_remote_paused">暫停</string>
+    <string name="spotify_remote_current_track">當前曲目</string>
+    <string name="spotify_remote_no_track_selected">未選擇曲目</string>
+    <string name="spotify_remote_clear_credentials">清除認證</string>
+    <string name="spotify_remote_advanced_controls">進階控制</string>
+    <string name="spotify_remote_refresh_state">重新整理狀態</string>
+    <string name="spotify_remote_advanced_controls_subtitle">Spotify App Remote 的調試選項</string>
+    <string name="spotify_remote_play">播放</string>
+    <string name="spotify_remote_pause">暫停</string>
+    <string name="spotify_remote_prev">上一首</string>
+    <string name="spotify_remote_next">下一首</string>
 </resources>

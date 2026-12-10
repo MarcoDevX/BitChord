@@ -1466,4 +1466,28 @@
     <string name="replay_year_summary_minutes">감상한 시간(분)</string>
     <string name="replay_year_mute">스토리 음소거</string>
     <string name="replay_year_unmute">스토리 음소거 해제</string>
+
+    <!-- Spotify Remote -->
+    <string name="spotify_remote_debug">Spotify Remote 디버그</string>
+    <string name="spotify_remote_debug_title">Spotify App Remote 디버그</string>
+    <string name="spotify_remote_debug_subtitle">Spotify App Remote 연결 테스트 및 디버그</string>
+    <string name="spotify_remote_connection_status">연결 상태</string>
+    <string name="spotify_remote_connected">Spotify에 연결</string>
+    <string name="spotify_remote_disconnected">연결 해제</string>
+    <string name="spotify_remote_connecting">연결 중...</string>
+    <string name="spotify_remote_connect">연결</string>
+    <string name="spotify_remote_disconnect">연결 해제</string>
+    <string name="spotify_remote_player_controls">플레이어 컨트롤</string>
+    <string name="spotify_remote_playing">재생 중</string>
+    <string name="spotify_remote_paused">일시 중단</string>
+    <string name="spotify_remote_current_track">현재 트랙</string>
+    <string name="spotify_remote_no_track_selected">선택된 트랙이 없습니다</string>
+    <string name="spotify_remote_clear_credentials">자격 증명 지우기</string>
+    <string name="spotify_remote_advanced_controls">고급 컨트롤</string>
+    <string name="spotify_remote_refresh_state">상태 새로 고침</string>
+    <string name="spotify_remote_advanced_controls_subtitle">Spotify App Remote용 디버그 옵션</string>
+    <string name="spotify_remote_play">재생</string>
+    <string name="spotify_remote_pause">일시 중지</string>
+    <string name="spotify_remote_prev">이전 트랙</string>
+    <string name="spotify_remote_next">다음 트랙</string>
 </resources>

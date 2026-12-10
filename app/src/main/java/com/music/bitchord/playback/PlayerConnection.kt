@@ -3,16 +3,7 @@ package com.music.bitchord.playback
 import android.content.ComponentName
 import android.net.Uri
 import android.os.Bundle
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -275,6 +266,10 @@ fun Song.toSongBundle(): Bundle = bundleOf(
     "isExplicit" to (isExplicit ?: false),
     "queueTier" to queueTier.name,
     "queueEntryId" to queueEntryId,
+    // Spotify identity fields - must be preserved for Spotify playback routing
+    "spotifyUri" to spotifyUri,
+    "spotifyContextUri" to spotifyContextUri,
+    "spotifyContextIndex" to spotifyContextIndex,
     // `bundleOf` has no overload for a list of strings, so the two halves of
     // the credits go in afterwards.
 ).apply {
@@ -310,6 +305,10 @@ fun songFromBundle(b: Bundle): Song {
         isExplicit = if (b.containsKey("isExplicit")) b.getBoolean("isExplicit") else null,
         queueTier = queueTier,
         queueEntryId = b.getString("queueEntryId"),
+        // Spotify identity fields - must be preserved for Spotify playback routing
+        spotifyUri = b.getString("spotifyUri"),
+        spotifyContextUri = b.getString("spotifyContextUri"),
+        spotifyContextIndex = b.getInt("spotifyContextIndex")?.takeIf { it >= 0 },
     )
 }
 
@@ -414,9 +413,26 @@ private suspend fun MediaController.acknowledgedQueueEdit(action: String, args: 
 
 /** Mirrors the controller into Compose state, polling position while playing. */
 @Composable
-fun rememberPlayerState(controller: MediaController?): PlayerState {
-    val position = remember { PlaybackPosition() }
-    var state by remember { mutableStateOf(PlayerState(position = position)) }
+fun rememberPlayerState(
+    controller: MediaController?,
+    /**
+     * Optional shared PlaybackPosition. If provided, this position will be updated
+     * by the player and can be shared with other components like PlaybackCoordinator.
+     * If not provided, a new PlaybackPosition will be created internally.
+     * NOTE: Position updates only occur when isActivePlayer is true to prevent
+     * competition between Media3 and Spotify for the shared PlaybackPosition.
+     */
+    position: PlaybackPosition? = null,
+    /**
+     * Optional flag to control when position updates occur.
+     * When false, position updates from Media3 are suppressed to allow
+     * Spotify to control the shared PlaybackPosition exclusively.
+     */
+    isActivePlayer: Boolean = true
+): PlayerState {
+    val internalPosition = remember { PlaybackPosition() }
+    val activePosition = position ?: internalPosition
+    var state by remember { mutableStateOf(PlayerState(position = activePosition)) }
     val queueRefreshRevision = queueSnapshotRefreshRevision.longValue
 
     DisposableEffect(controller, queueRefreshRevision) {
@@ -463,7 +479,11 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
             // Synced here too, so seeking while paused or buffering still moves
             // the scrubber (the poll loop only runs on play).
             val playing = player.isPlaying
-            position.report(player.currentPosition.coerceAtLeast(0L), isPlaying = playing)
+            // Only update position when Media3 is the active player.
+            // If Spotify is active, this update would override Spotify's position.
+            if (isActivePlayer) {
+                activePosition.report(player.currentPosition.coerceAtLeast(0L), isPlaying = playing)
+            }
             state = state.copy(
                 song = item?.toSong(),
                 isPlaying = playing,
@@ -521,7 +541,7 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
                 // towards, not a jump. Its loop wraps go backwards and count.
                 val reanchor = reason == Player.DISCONTINUITY_REASON_INTERNAL &&
                     newPosition.positionMs > oldPosition.positionMs
-                if (!reanchor) position.seeks++
+                if (!reanchor) activePosition.seeks++
             }
             override fun onEvents(p: Player, events: Player.Events) {
                 if (authoritativeQueueChange) queueTierOverrides.clear()
@@ -548,10 +568,13 @@ fun rememberPlayerState(controller: MediaController?): PlayerState {
     // second to the media session for the whole time the phone was in a pocket.
     // Nothing is lost by stopping: `sync` above runs on the controller's own
     // events, and the first thing that happens on the way back is a fresh read.
+    // Only update position when Media3 is the active player.
+    // Use rememberUpdatedState to ensure the loop always sees the latest isActivePlayer value.
+    val isActivePlayerUpdated = rememberUpdatedState(isActivePlayer)
     val foreground = rememberIsForeground()
     LaunchedEffect(controller, state.isPlaying, foreground) {
-        while (controller != null && state.isPlaying && foreground) {
-            position.report(controller.currentPosition.coerceAtLeast(0L), isPlaying = controller.isPlaying)
+        while (controller != null && state.isPlaying && foreground && isActivePlayerUpdated.value) {
+            activePosition.report(controller.currentPosition.coerceAtLeast(0L), isPlaying = controller.isPlaying)
             val duration = controller.duration.coerceAtLeast(0L)
             if (duration != state.durationMs) state = state.copy(durationMs = duration)
             delay(500)
@@ -594,6 +617,10 @@ fun MediaItem.toSong() = Song(
     playbackSourceId = mediaMetadata.extras?.getString(EXTRA_PLAYBACK_SOURCE_ID),
     localUri = mediaMetadata.extras?.getString(EXTRA_LOCAL_URI),
     localPath = mediaMetadata.extras?.getString(EXTRA_LOCAL_PATH),
+    // Spotify identity fields - must be preserved for Spotify playback routing
+    spotifyUri = mediaMetadata.extras?.getString(EXTRA_SPOTIFY_URI),
+    spotifyContextUri = mediaMetadata.extras?.getString(EXTRA_SPOTIFY_CONTEXT_URI),
+    spotifyContextIndex = mediaMetadata.extras?.getInt(EXTRA_SPOTIFY_CONTEXT_INDEX, -1)?.takeIf { it >= 0 },
 )
 
 internal val mediaItemTiers = java.util.Collections.synchronizedMap(java.util.WeakHashMap<MediaItem, QueueTier>())
@@ -658,6 +685,11 @@ private const val EXTRA_RADIO_NAME = "bitchord.radioName"
 private const val EXTRA_PLAYBACK_SOURCE = "bitchord.playbackSource"
 private const val EXTRA_PLAYBACK_SOURCE_TYPE = "bitchord.playbackSourceType"
 private const val EXTRA_PLAYBACK_SOURCE_ID = "bitchord.playbackSourceId"
+
+/** Spotify identity fields - must be preserved for Spotify playback routing */
+private const val EXTRA_SPOTIFY_URI = "bitchord.spotifyUri"
+private const val EXTRA_SPOTIFY_CONTEXT_URI = "bitchord.spotifyContextUri"
+private const val EXTRA_SPOTIFY_CONTEXT_INDEX = "bitchord.spotifyContextIndex"
 
 /**
  * The artist and album pages this track hangs under, when they are known.
@@ -881,7 +913,8 @@ fun Song.toMediaItem(): MediaItem {
                     artistId != null || albumId != null || setVideoId != null ||
                     isExplicit != null || isVideo || isVideoOrigin || radioName != null ||
                     sourceQuality != null ||
-                    playbackSource != null || playbackSourceType != null || playbackSourceId != null
+                    playbackSource != null || playbackSourceType != null || playbackSourceId != null ||
+                    spotifyUri != null || spotifyContextUri != null || spotifyContextIndex != null
                 ) {
                     setExtras(
                         bundleOf(
@@ -903,6 +936,10 @@ fun Song.toMediaItem(): MediaItem {
                             EXTRA_VIDEO_ORIGIN to isVideoOrigin,
                             EXTRA_SOURCE_QUALITY to sourceQuality,
                             EXTRA_SOURCE_HI_RES to sourceHiRes,
+                            // Spotify identity fields - must be preserved for Spotify playback routing
+                            EXTRA_SPOTIFY_URI to spotifyUri,
+                            EXTRA_SPOTIFY_CONTEXT_URI to spotifyContextUri,
+                            EXTRA_SPOTIFY_CONTEXT_INDEX to spotifyContextIndex,
                         ),
                     )
                 }

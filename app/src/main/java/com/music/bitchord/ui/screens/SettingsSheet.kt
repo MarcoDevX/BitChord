@@ -1,5 +1,6 @@
 package com.music.bitchord.ui.screens
 
+import com.music.bitchord.BuildConfig
 import com.music.bitchord.ui.icons.SfIcons
 import com.music.bitchord.wear.WatchInstaller
 import android.content.Context
@@ -207,6 +208,7 @@ fun SettingsScreen(
     onListenTogether: () -> Unit,
     onWearOs: () -> Unit,
     onSpotifyCanvasAuth: () -> Unit,
+    onSpotifyRemoteDebug: () -> Unit,
     onAppLanguage: () -> Unit,
     onEditSignatureApi: () -> Unit,
     /**
@@ -1345,6 +1347,18 @@ fun SettingsScreen(
                         )
                         Chevron()
                     }
+                }
+            }
+            // Spotify Remote Debug - ONLY in debug builds
+            if (BuildConfig.DEBUG && BuildConfig.SHOW_SPOTIFY_DEBUG_SCREEN) {
+                val spotifyRemoteDebugTitle = stringResource(R.string.spotify_remote_debug)
+                row(spotifyRemoteDebugTitle, "spotify", "remote", "debug") {
+                    SettingsRow(
+                        icon = SfIcons.Remote,
+                        title = spotifyRemoteDebugTitle,
+                        subtitle = stringResource(R.string.spotify_remote_debug_subtitle),
+                        onClick = onSpotifyRemoteDebug
+                    )
                 }
             }
             val artistSignaturesTitle = stringResource(R.string.artist_signatures)
