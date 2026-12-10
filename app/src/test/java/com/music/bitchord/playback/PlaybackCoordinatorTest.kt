@@ -1,369 +1,489 @@
 package com.music.bitchord.playback
 
-import androidx.test.core.main.ActivityScenario
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.media3.common.MediaItem
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.music.bitchord.playback.PlaybackCoordinator
-import com.music.bitchord.playback.ActivePlayer
-import com.music.bitchord.auth.spotify.SpotifyRemoteController
-import com.music.bitchord.data.model.Song
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.Job.Kill
-import kotlinx.coroutines.reactiveFlow
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.flow.Flow
+import com.spotify.protocol.types.Artist
+import com.spotify.protocol.types.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
-/**
- * Tests reales para PlaybackCoordinator focusing on Spotify state adoption and synchronization.
- * Estas pruebas usan fakes de SpotifyRemoteController y verifican el comportamiento
- * real del coordinador. Están diseñadas para ejecutarse en GitHub Actions.
- * 
- * NOTA: Para ejecutarse completamente, estos tests requieren que SpotifyRemoteController
- * exponga los StateFlows públicos que observe PlaybackCoordinator. Los fakes a continuación
- * proveen implementaciones mínimas para que los tests compilen y se ejecuten.
- */
+/** Fake Spotify port: no Spotify SDK connection or Android Context is required. */
+private class FakeSpotifyPlaybackController : SpotifyPlaybackController {
+    val connected = MutableStateFlow(false)
+    val connecting = MutableStateFlow(false)
+    val error = MutableStateFlow<String?>(null)
+    val track = MutableStateFlow<Track?>(null)
+    val contextUri = MutableStateFlow<String?>(null)
+    val playing = MutableStateFlow(false)
+    val trackDuration = MutableStateFlow(0L)
+    val trackPosition = MutableStateFlow(0L)
 
-// Fake implementation of SpotifyRemoteController for testing
-class FakeSpotifyRemoteController : SpotifyRemoteController() {
-    override val isConnected: Flow<Boolean> = MutableStateFlow(false)
-    override val currentTrack: Flow< androidx.media3.common.model.Track > = MutableStateFlow(null)
-    override val currentContextUri: Flow< android.net.Uri > = MutableStateFlow(null)
-    override val isPlaying: Flow<Boolean> = MutableStateFlow(false)
-    override val duration: Flow<Long> = MutableStateFlow(0L)
-    override val position: Flow<Long> = MutableStateFlow(0L)
-    override fun seekTo(positionMs: Long) {}
-    override fun skipToNext() {}
-    override fun skipToPrevious() {}
-    override fun togglePlayPause() {}
-    override fun getCurrentSong(): Song? = null
-}
+    override val isConnected: StateFlow<Boolean> = connected
+    override val isConnecting: StateFlow<Boolean> = connecting
+    override val errorMessage: StateFlow<String?> = error
+    override val currentTrack: StateFlow<Track?> = track
+    override val currentContextUri: StateFlow<String?> = contextUri
+    override val isPlaying: StateFlow<Boolean> = playing
+    override val duration: StateFlow<Long> = trackDuration
+    override val position: StateFlow<Long> = trackPosition
 
-// Fake implementation of MediaController for testing
-class FakeMediaController : androidx.media3.common.MediaController? {
-    override val currentMediaItem: androidx.media3.common.MediaItem? = null
-    override val hasPreviousMediaItem: Boolean = false
-    override val maxSeekToPreviousPosition: Long = 0L
-    override val currentPosition: Long = 0L
-    override fun addListener(listener: Player.Listener?) {}
-    override fun removeListener(listener: Player.Listener?) {}
-}
+    var connectCalls = 0
+    var playCalls = 0
+    var pauseCalls = 0
+    var togglePlayPauseCalls = 0
+    var seekToCallCount = 0
+    var skipToNextCallCount = 0
+    var skipToPreviousCallCount = 0
+    var playFromContextCalls = 0
+    var playTrackCalls = 0
 
-/**
- * Test helper que crea un PlaybackCoordinator con fakes.
- */
-object TestHelper {
-    @JvmStatic
-    fun createCoordinatorWithFake(
-        scope: kotlinx.coroutines.CoroutineScope,
-        spotifyController: SpotifyRemoteController = FakeSpotifyRemoteController(),
-        mediaController: androidx.media3.common.MediaController? = FakeMediaController(),
-        sharedPosition: com.music.bitchord.data.model.PlaybackPosition = com.music.bitchord.data.model.PlaybackPosition()
-    ): PlaybackCoordinator {
-        return PlaybackCoordinator(mediaController, spotifyController, null as android.app.Activity, scope, sharedPosition)
+    override fun connect(lifecycleOwner: LifecycleOwner) {
+        connectCalls++
+    }
+
+    override fun play() {
+        playCalls++
+    }
+
+    override fun pause() {
+        pauseCalls++
+    }
+
+    override fun togglePlayPause() {
+        togglePlayPauseCalls++
+    }
+
+    override fun seekTo(positionMs: Long) {
+        seekToCallCount++
+    }
+
+    override fun skipToNext() {
+        skipToNextCallCount++
+    }
+
+    override fun skipToPrevious() {
+        skipToPreviousCallCount++
+    }
+
+    override fun playFromContext(contextUri: String, index: Int) {
+        playFromContextCalls++
+    }
+
+    override fun playTrack(trackUri: String) {
+        playTrackCalls++
     }
 }
 
-/** Tests reales para PlaybackCoordinator. */
+/** Fake Media3 port: records every command sent by PlaybackCoordinator. */
+private class FakePlaybackMediaController : PlaybackMediaController {
+    override var currentMediaItem: MediaItem? = null
+    override var duration: Long = 0L
+    override var isPlaying: Boolean = false
+    override var currentPosition: Long = 0L
+    override var maxSeekToPreviousPosition: Long = 0L
+    override var currentMediaItemIndex: Int = -1
+    override var mediaItemCount: Int = 0
+
+    private val listeners = linkedSetOf<PlaybackMediaController.Listener>()
+
+    var playCalls = 0
+    var pauseCalls = 0
+    var seekToCallCount = 0
+    var skipToNextCallCount = 0
+    var skipToPreviousCallCount = 0
+    var addMediaItemsCalls = 0
+    var removeMediaItemsCalls = 0
+    var playSongsCalls = 0
+    var playBoundedContextCalls = 0
+    var beginRadioQueueCalls = 0
+    var commitRadioQueueCalls = 0
+
+    override fun hasPreviousMediaItem(): Boolean = currentMediaItemIndex > 0
+
+    override fun addListener(listener: PlaybackMediaController.Listener) {
+        listeners += listener
+    }
+
+    override fun removeListener(listener: PlaybackMediaController.Listener) {
+        listeners -= listener
+    }
+
+    override fun play() {
+        playCalls++
+        isPlaying = true
+    }
+
+    override fun pause() {
+        pauseCalls++
+        isPlaying = false
+    }
+
+    override fun seekTo(positionMs: Long) {
+        seekToCallCount++
+    }
+
+    override fun seekToNextMediaItem() {
+        skipToNextCallCount++
+    }
+
+    override fun seekToPreviousMediaItem() {
+        skipToPreviousCallCount++
+    }
+
+    override fun addMediaItems(index: Int, mediaItems: List<MediaItem>) {
+        addMediaItemsCalls++
+        mediaItemCount += mediaItems.size
+    }
+
+    override fun removeMediaItems(fromIndex: Int, toIndex: Int) {
+        removeMediaItemsCalls++
+        mediaItemCount = (mediaItemCount - (toIndex - fromIndex)).coerceAtLeast(0)
+    }
+
+    override suspend fun playSongs(songs: List<com.music.bitchord.data.model.Song>, startIndex: Int) {
+        playSongsCalls++
+    }
+
+    override suspend fun playBoundedContext(
+        songs: List<com.music.bitchord.data.model.Song>,
+        startIndex: Int,
+        source: QueueSource,
+        continuationToken: String?,
+        shuffle: Boolean,
+    ) {
+        playBoundedContextCalls++
+    }
+
+    override suspend fun beginRadioQueue() {
+        beginRadioQueueCalls++
+    }
+
+    override suspend fun commitRadioQueue() {
+        commitRadioQueueCalls++
+    }
+
+    fun emitIsPlayingChanged(value: Boolean) {
+        listeners.forEach { it.onIsPlayingChanged(value) }
+    }
+}
+
+private class CoordinatorFixture(
+    val spotify: FakeSpotifyPlaybackController = FakeSpotifyPlaybackController(),
+    val media3: FakePlaybackMediaController = FakePlaybackMediaController(),
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val lifecycleOwner = object : LifecycleOwner {
+        override val lifecycle: Lifecycle = LifecycleRegistry(this)
+    }
+
+    val coordinator = PlaybackCoordinator(
+        mediaController = media3,
+        spotifyController = spotify,
+        lifecycleOwner = lifecycleOwner,
+        scope = scope,
+        sharedPosition = PlaybackPosition(),
+    )
+
+    fun close() {
+        coordinator.cleanup()
+        scope.cancel()
+    }
+}
+
+private fun spotifyTrack(title: String, artistName: String): Track {
+    val artist = Artist(artistName, "spotify:artist:test")
+    val trackId = title.lowercase().replace(" ", "-")
+    return Track(
+        artist,
+        listOf(artist),
+        null,
+        180_000L,
+        title,
+        "spotify:track:$trackId",
+        null,
+        false,
+        false,
+    )
+}
 
 @RunWith(AndroidJUnit4::class)
 class PlaybackCoordinatorTest {
 
     @Test
-    fun `adopción inicial de Spotify cuando ya está reproduciendo`() = runBlocking {
-        // ESCENARIO: Spotify ya está reproduciendo cuando BitChord se conecta
-        // EXPECT: _activePlayer se adopta automáticamente a SPOTIFY
-        // y _currentSong se actualiza con la canción actual
-        
-        val scope = kotlinx.coroutines.Dispatchers.Default.asCoroutineScope()
-        val fakeController = FakeSpotifyRemoteController()
-        
-        // Configurar: Spotify conectado con una pista actual
-        val testTrack = androidx.media3.common.model.Track(
-            buildAction {
-                setTitle("Not Like Us")
-                setArtist("Kendrick Lamar")
+    fun `adopta Spotify si ya esta conectado al crear el coordinador`() = runBlocking {
+        val spotify = FakeSpotifyPlaybackController().apply {
+            connected.value = true
+            track.value = spotifyTrack("Not Like Us", "Kendrick Lamar")
+            playing.value = true
+            trackDuration.value = 279_000L
+        }
+        val fixture = CoordinatorFixture(spotify)
+
+        try {
+            withTimeout(3_000L) {
+                fixture.coordinator.activePlayer.first { it == ActivePlayer.SPOTIFY }
+                fixture.coordinator.currentSong.first { it?.title == "Not Like Us" }
             }
-        )
-        fakeController.isConnected.value = true
-        fakeController.currentTrack.value = testTrack
-        
-        val coordinator = TestHelper.createCoordinatorWithFake(scope, fakeController)
-        
-        // El job de spotifyTrackJob debería haber procesado la conexión y la pista
-        // _activePlayer debería adoptar SPOTIFY
-        assertEquals(ActivePlayer.SPOTIFY, coordinator.activePlayer)
-        assertNotNull(coordinator.currentSong.value)
-        assertEquals("Not Like Us", coordinator.currentSong.value?.title)
+            assertEquals("Kendrick Lamar", fixture.coordinator.currentSong.value?.artist)
+            assertTrue(fixture.coordinator.isPlaying.value)
+            assertEquals(279_000L, fixture.coordinator.duration.value)
+        } finally {
+            fixture.close()
+        }
     }
 
     @Test
-    fun `llegada tardía de currentTrack después de conectado`() = runBlocking {
-        // ESCENARIO: currentTrack llega después del evento de conexión inicial
-        // EXPECT: La adopción reactive (collectLatest) procesa la llegada tardía
-        // y actualiza _activePlayer y _currentSong correspondientemente
-        
-        val scope = kotlinx.coroutines.Dispatchers.Default.asCoroutineScope()
-        val fakeController = FakeSpotifyRemoteController()
-        
-        // Configurar: Conexión inicial
-        fakeController.isConnected.value = true
-        
-        val coordinator = TestHelper.createCoordinatorWithFake(scope, fakeController)
-        
-        // Antes de que llegue currentTrack, _activePlayer debería ser MEDIA3 (sin adopción aún)
-        assertEquals(ActivePlayer.MEDIA3, coordinator.activePlayer)
-        
-        // Simular llegada tardía de currentTrack
-        val testTrack = androidx.media3.common.model.Track(
-            buildAction {
-                setTitle("Blinding Lights")
-                setArtist("The Weeknd")
+    fun `adopta una pista que llega despues de conectar Spotify`() = runBlocking {
+        val spotify = FakeSpotifyPlaybackController().apply { connected.value = true }
+        val fixture = CoordinatorFixture(spotify)
+
+        try {
+            assertEquals(ActivePlayer.MEDIA3, fixture.coordinator.activePlayer.value)
+            spotify.track.value = spotifyTrack("Blinding Lights", "The Weeknd")
+
+            withTimeout(3_000L) {
+                fixture.coordinator.activePlayer.first { it == ActivePlayer.SPOTIFY }
+                fixture.coordinator.currentSong.first { it?.title == "Blinding Lights" }
             }
-        )
-        fakeController.currentTrack.value = testTrack
-        
-        //collectLatest debería procesar el nuevo track y adoptar Spotify
-        assertEquals(ActivePlayer.SPOTIFY, coordinator.activePlayer)
-        assertNotNull(coordinator.currentSong.value)
-        assertEquals("Blinding Lights", coordinator.currentSong.value?.title)
+        } finally {
+            fixture.close()
+        }
     }
 
     @Test
-    fun `canción pausada al conectar`() = runBlocking {
-        // ESCENARIO: Spotify está conectado y la pista actual está pausada
-        // EXPECT: La canción aparece en BitChord (track ≠ null, isPlaying = false es separado)
-        // y _activePlayer adopta SPOTIFY
-        
-        val scope = kotlinx.coroutines.Dispatchers.Default.asCoroutineScope()
-        val fakeController = FakeSpotifyRemoteController()
-        
-        // Configurar: Spotify conectado con pista pero pausado
-        val testTrack = androidx.media3.common.model.Track(
-            buildAction {
-                setTitle("Shape of You")
-                setArtist("Ed Sheeran")
+    fun `mantiene visible la pista de Spotify cuando esta pausada`() = runBlocking {
+        val spotify = FakeSpotifyPlaybackController().apply {
+            connected.value = true
+            track.value = spotifyTrack("Shape of You", "Ed Sheeran")
+            playing.value = false
+            trackDuration.value = 233_000L
+        }
+        val fixture = CoordinatorFixture(spotify)
+
+        try {
+            withTimeout(3_000L) {
+                fixture.coordinator.activePlayer.first { it == ActivePlayer.SPOTIFY }
+                fixture.coordinator.currentSong.first { it?.title == "Shape of You" }
             }
-        )
-        fakeController.isConnected.value = true
-        fakeController.currentTrack.value = testTrack
-        fakeController.isPlaying.value = false
-        
-        val coordinator = TestHelper.createCoordinatorWithFake(scope, fakeController)
-        
-        // La canción debe aparecer (track presente, isPlaying separado)
-        assertNotNull(coordinator.currentSong.value)
-        assertEquals("Shape of You", coordinator.currentSong.value?.title)
-        assertEquals(ActivePlayer.SPOTIFY, coordinator.activePlayer)
-        assertFalse(coordinator.isPlaying.value)
+
+            assertFalse(fixture.coordinator.isPlaying.value)
+            assertEquals(233_000L, fixture.coordinator.duration.value)
+        } finally {
+            fixture.close()
+        }
     }
 
     @Test
-    fun `cambio de canción desde Spotify actualiza currentSong`() = runBlocking {
-        // ESCENARIO: Spotify cambia de pista mientras BitChord está conectado
-        // EXPECT: _currentSong se actualiza automáticamente vía spotifyTrackJob
-        // y la UI refleja la nueva canción
-        
-        val scope = kotlinx.coroutines.Dispatchers.Default.asCoroutineScope()
-        val fakeController = FakeSpotifyRemoteController()
-        
-        // Configurar: Pista inicial
-        val initialTrack = androidx.media3.common.model.Track(
-            buildAction {
-                setTitle("Song 1")
-                setArtist("Artist 1")
+    fun `recupera la pista actual despues de reconectar Spotify`() = runBlocking {
+        val spotify = FakeSpotifyPlaybackController().apply {
+            connected.value = true
+            track.value = spotifyTrack("First Song", "First Artist")
+        }
+        val fixture = CoordinatorFixture(spotify)
+
+        try {
+            withTimeout(3_000L) {
+                fixture.coordinator.activePlayer.first { it == ActivePlayer.SPOTIFY }
+                fixture.coordinator.currentSong.first { it?.title == "First Song" }
             }
-        )
-        fakeController.isConnected.value = true
-        fakeController.currentTrack.value = initialTrack
-        
-        val coordinator = TestHelper.createCoordinatorWithFake(scope, fakeController)
-        assertEquals("Song 1", coordinator.currentSong.value?.title)
-        
-        // Cambiar a nueva pista
-        val newTrack = androidx.media3.common.model.Track(
-            buildAction {
-                setTitle("Song 2")
-                setArtist("Artist 2")
+
+            spotify.connected.value = false
+            withTimeout(3_000L) {
+                fixture.coordinator.activePlayer.first { it == ActivePlayer.MEDIA3 }
+                fixture.coordinator.currentSong.first { it == null }
             }
-        )
-        fakeController.currentTrack.value = newTrack
-        
-        // _currentSong debería actualizarse automáticamente
-        assertEquals("Song 2", coordinator.currentSong.value?.title)
+
+            // Actualizar la pista mientras está desconectado no debe reactivar Spotify.
+            spotify.track.value = spotifyTrack("Second Song", "Second Artist")
+            assertEquals(ActivePlayer.MEDIA3, fixture.coordinator.activePlayer.value)
+
+            spotify.connected.value = true
+            withTimeout(3_000L) {
+                fixture.coordinator.activePlayer.first { it == ActivePlayer.SPOTIFY }
+                fixture.coordinator.currentSong.first { it?.title == "Second Song" }
+            }
+        } finally {
+            fixture.close()
+        }
     }
 
     @Test
-    fun `desconexión de Spotify regresa a Media3 como reproductor activo`() = runBlocking {
-        // ESCENARIO: Spotify App Remote se desconecta
-        // EXPECT: _activePlayer vuelve a MEDIA3
-        // y los controles dejan de enviar comandos a Spotify
-        
-        val scope = kotlinx.coroutines.Dispatchers.Default.asCoroutineScope()
-        val fakeController = FakeSpotifyRemoteController()
-        
-        // Configurar: Spotify conectado y activo
-        val testTrack = androidx.media3.common.model.Track(
-            buildAction {
-                setTitle("Old Town Road")
-                setArtist("Lil Nas X")
+    fun `actualiza la cancion cuando Spotify cambia de pista`() = runBlocking {
+        val spotify = FakeSpotifyPlaybackController().apply {
+            connected.value = true
+            track.value = spotifyTrack("Song One", "Artist One")
+        }
+        val fixture = CoordinatorFixture(spotify)
+
+        try {
+            withTimeout(3_000L) {
+                fixture.coordinator.currentSong.first { it?.title == "Song One" }
             }
-        )
-        fakeController.isConnected.value = true
-        fakeController.currentTrack.value = testTrack
-        fakeController.isPlaying.value = true
-        
-        val coordinator = TestHelper.createCoordinatorWithFake(scope, fakeController)
-        assertEquals(ActivePlayer.SPOTIFY, coordinator.activePlayer)
-        assertNotNull(coordinator.currentSong.value)
-        
-        // Desconectar Spotify
-        fakeController.isConnected.value = false
-        
-        // _activePlayer debería volver a MEDIA3
-        assertEquals(ActivePlayer.MEDIA3, coordinator.activePlayer)
-        // _currentSong debería limpiarse
-        assertNull(coordinator.currentSong.value)
+            spotify.track.value = spotifyTrack("Song Two", "Artist Two")
+            withTimeout(3_000L) {
+                fixture.coordinator.currentSong.first { it?.title == "Song Two" }
+            }
+            assertEquals(ActivePlayer.SPOTIFY, fixture.coordinator.activePlayer.value)
+        } finally {
+            fixture.close()
+        }
     }
 
     @Test
-    fun `reconexión de Spotify recupera estado actual`() = runBlocking {
-        // ESCENARIO: Spotify se desconecta y luego se vuelve a conectar
-        // EXPECT: Al reconectar, _activePlayer adopta SPOTIFY nuevamente
-        // y _currentSong se actualiza con el estado actual de Spotify
-        
-        val scope = kotlinx.coroutines.Dispatchers.Default.asCoroutineScope()
-        val fakeController = FakeSpotifyRemoteController()
-        
-        // Primera conexión
-        val firstTrack = androidx.media3.common.model.Track(
-            buildAction {
-                setTitle("First Song")
-                setArtist("First Artist")
+    fun `al desconectar Spotify vuelve a Media3 y limpia la pista remota`() = runBlocking {
+        val spotify = FakeSpotifyPlaybackController().apply {
+            connected.value = true
+            track.value = spotifyTrack("Current Song", "Current Artist")
+            playing.value = true
+        }
+        val fixture = CoordinatorFixture(spotify)
+
+        try {
+            withTimeout(3_000L) {
+                fixture.coordinator.activePlayer.first { it == ActivePlayer.SPOTIFY }
+                fixture.coordinator.currentSong.first { it?.title == "Current Song" }
             }
-        )
-        fakeController.isConnected.value = true
-        fakeController.currentTrack.value = firstTrack
-        
-        val coordinator1 = TestHelper.createCoordinatorWithFake(scope, fakeController)
-        assertEquals(ActivePlayer.SPOTIFY, coordinator1.activePlayer)
-        assertEquals("First Song", coordinator1.currentSong.value?.title)
-        
-        // Desconectar
-        fakeController.isConnected.value = false
-        
-        // Reconectar con nueva pista
-        val secondTrack = androidx.media3.common.model.Track(
-            buildAction {
-                setTitle("Second Song")
-                setArtist("Second Artist")
+
+            spotify.connected.value = false
+
+            withTimeout(3_000L) {
+                fixture.coordinator.activePlayer.first { it == ActivePlayer.MEDIA3 }
+                fixture.coordinator.currentSong.first { it == null }
             }
-        )
-        fakeController.isConnected.value = true
-        fakeController.currentTrack.value = secondTrack
-        
-        // _activePlayer debería adoptar SPOTIFY nuevamente
-        assertEquals(ActivePlayer.SPOTIFY, coordinator1.activePlayer)
-        // _currentSong debería actualizarse con la nueva pista (collectLatest procesa el último valor)
-        assertEquals("Second Song", coordinator1.currentSong.value?.title)
+            assertFalse(fixture.coordinator.isPlaying.value)
+        } finally {
+            fixture.close()
+        }
     }
 
     @Test
-    fun `enrutamiento correcto de controles después de desconectarse`() = runBlocking {
-        // ESCENARIO: Después de desconectar Spotify, los controles usan Media3
-        // EXPECT: play(), pause(), seekTo(), skipToNext(), skipToPrevious()
-        //         usen MediaController en lugar de Spotify API
-        // y shouldPreviousRestart() use la lógica de Media3
-        
-        val scope = kotlinx.coroutines.Dispatchers.Default.asCoroutineScope()
-        val fakeController = FakeSpotifyRemoteController()
-        
-        // Configurar: Spotify conectado
-        val testTrack = androidx.media3.common.model.Track(
-            buildAction {
-                setTitle("Test Song")
-                setArtist("Test Artist")
+    fun `enruta los controles al reproductor activo y regresa a Media3 al desconectar`() = runBlocking {
+        val spotify = FakeSpotifyPlaybackController().apply {
+            connected.value = true
+            track.value = spotifyTrack("Routing Test", "Test Artist")
+        }
+        val fixture = CoordinatorFixture(spotify)
+
+        try {
+            withTimeout(3_000L) {
+                fixture.coordinator.activePlayer.first { it == ActivePlayer.SPOTIFY }
+                fixture.coordinator.currentSong.first { it?.title == "Routing Test" }
             }
-        )
-        fakeController.isConnected.value = true
-        fakeController.currentTrack.value = testTrack
-        
-        val coordinator = TestHelper.createCoordinatorWithFake(scope, fakeController)
-        
-        // Simular desconexión
-        fakeController.isConnected.value = false
-        
-        // Después de desconexión, _activePlayer debería ser MEDIA3
-        assertEquals(ActivePlayer.MEDIA3, coordinator.activePlayer)
-        
-        // Los métodos de control deberían comportarse según el reproductor activo
-        // (En tests unitarios verificamos el estado, en integración probarían las llamadas reales)
-        assertTrue(coordinator.isActive)
+
+            fixture.coordinator.seekTo(12_000L)
+            fixture.coordinator.skipToNext()
+            fixture.coordinator.skipToPrevious()
+            fixture.coordinator.play()
+            fixture.coordinator.pause()
+            fixture.coordinator.togglePlayPause()
+
+            assertEquals(1, spotify.seekToCallCount)
+            assertEquals(1, spotify.skipToNextCallCount)
+            assertEquals(1, spotify.skipToPreviousCallCount)
+            assertEquals(1, spotify.playCalls)
+            assertEquals(1, spotify.pauseCalls)
+            assertEquals(1, spotify.togglePlayPauseCalls)
+            assertEquals(0, fixture.media3.seekToCallCount)
+            assertEquals(0, fixture.media3.skipToNextCallCount)
+            assertEquals(0, fixture.media3.skipToPreviousCallCount)
+
+            spotify.connected.value = false
+            withTimeout(3_000L) {
+                fixture.coordinator.activePlayer.first { it == ActivePlayer.MEDIA3 }
+            }
+
+            fixture.coordinator.seekTo(24_000L)
+            fixture.coordinator.skipToNext()
+            fixture.coordinator.skipToPrevious()
+            fixture.coordinator.play()
+            fixture.coordinator.pause()
+            fixture.coordinator.togglePlayPause()
+
+            // Spotify counters must not increase after the active player switches back.
+            assertEquals(1, spotify.seekToCallCount)
+            assertEquals(1, spotify.skipToNextCallCount)
+            assertEquals(1, spotify.skipToPreviousCallCount)
+            assertEquals(1, spotify.playCalls)
+            assertEquals(1, spotify.pauseCalls)
+            assertEquals(1, spotify.togglePlayPauseCalls)
+            assertEquals(1, fixture.media3.seekToCallCount)
+            assertEquals(1, fixture.media3.skipToNextCallCount)
+            assertEquals(1, fixture.media3.skipToPreviousCallCount)
+            assertEquals(2, fixture.media3.playCalls) // play() + toggle from paused state
+            assertEquals(1, fixture.media3.pauseCalls)
+        } finally {
+            fixture.close()
+        }
     }
 
     @Test
-    fun `Media3 activo y sin canción`() = runBlocking {
-        // ESCENARIO: Media3 es el reproductor activo y no hay canción reproduciéndose
-        // EXPECT: _currentSong es null
-        // _activePlayer es MEDIA3
-        // Los controles de Media3 se comportan correctamente con null canción
-        
-        val scope = kotlinx.coroutines.Dispatchers.Default.asCoroutineScope()
-        val fakeController = FakeSpotifyRemoteController()
-        
-        // No conectar Spotify, mantener isConnected en false
-        fakeController.isConnected.value = false
-        
-        val coordinator = TestHelper.createCoordinatorWithFake(scope, fakeController)
-        
-        // _activePlayer debería ser MEDIA3 (por defecto)
-        assertEquals(ActivePlayer.MEDIA3, coordinator.activePlayer)
-        // _currentSong debería ser null (no hay reproducción de Spotify)
-        assertNull(coordinator.currentSong.value)
+    fun `eventos de Media3 no sobrescriben el estado cuando Spotify esta activo`() = runBlocking {
+        val spotify = FakeSpotifyPlaybackController().apply {
+            connected.value = true
+            track.value = spotifyTrack("Spotify Song", "Spotify Artist")
+            playing.value = true
+        }
+        val fixture = CoordinatorFixture(spotify)
+
+        try {
+            withTimeout(3_000L) {
+                fixture.coordinator.activePlayer.first { it == ActivePlayer.SPOTIFY }
+                fixture.coordinator.currentSong.first { it?.title == "Spotify Song" }
+            }
+
+            fixture.media3.emitIsPlayingChanged(false)
+
+            assertEquals("Spotify Song", fixture.coordinator.currentSong.value?.title)
+            assertTrue(fixture.coordinator.isPlaying.value)
+        } finally {
+            fixture.close()
+        }
     }
 
     @Test
-    fun `protección frente a eventos obsoletos`() = runBlocking {
-        // ESCENARIO: Eventos antiguos de Spotify no deben sobrescribir estado reciente
-        // EXPECT: La adopción reactive usa collectLatest que cancela collectors anteriores
-        // y el diseño sin contador de generación evita actualizaciones stale
-        
-        val scope = kotlinx.coroutines.Dispatchers.Default.asCoroutineScope()
-        val fakeController = FakeSpotifyRemoteController()
-        
-        // Configurar: Conexión inicial con primera pista
-        val firstTrack = androidx.media3.common.model.Track(
-            buildAction {
-                setTitle("First Song")
-                setArtist("First Artist")
-            }
-        )
-        fakeController.isConnected.value = true
-        fakeController.currentTrack.value = firstTrack
-        
-        val coordinator = TestHelper.createCoordinatorWithFake(scope, fakeController)
-        assertEquals("First Song", coordinator.currentSong.value?.title)
-        
-        // Cambiar a nueva pista (simula evento nuevo)
-        val secondTrack = androidx.media3.common.model.Track(
-            buildAction {
-                setTitle("Second Song")
-                setArtist("Second Artist")
-            }
-        )
-        fakeController.currentTrack.value = secondTrack
-        
-        // _currentSong debería actualizarse a la nueva canción (collectLatest ensures only latest)
-        assertEquals("Second Song", coordinator.currentSong.value?.title)
-        
-        // El diseño sin generación counter confía en collectLatest para protección
-        // En lugar de un counter explícito, el flujo collectLatest cancela collections anteriores
-        assertNotNull(coordinator.currentSong.value)
+    fun `Media3 permanece como reproductor activo si no hay pista Spotify`() = runBlocking {
+        val fixture = CoordinatorFixture()
+
+        try {
+            assertEquals(ActivePlayer.MEDIA3, fixture.coordinator.activePlayer.value)
+            assertNull(fixture.coordinator.currentSong.value)
+            fixture.coordinator.seekTo(5_000L)
+            assertEquals(1, fixture.media3.seekToCallCount)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `shouldPreviousRestart usa los limites de Media3 cuando Media3 esta activo`() = runBlocking {
+        val fixture = CoordinatorFixture()
+
+        try {
+            fixture.media3.currentPosition = 8_000L
+            fixture.media3.maxSeekToPreviousPosition = 5_000L
+            fixture.media3.currentMediaItemIndex = 1
+            assertTrue(fixture.coordinator.shouldPreviousRestart())
+
+            fixture.media3.currentPosition = 2_000L
+            assertFalse(fixture.coordinator.shouldPreviousRestart())
+        } finally {
+            fixture.close()
+        }
     }
 }
