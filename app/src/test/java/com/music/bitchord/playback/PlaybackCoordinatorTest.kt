@@ -4,7 +4,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.media3.common.MediaItem
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.spotify.protocol.types.Artist
 import com.spotify.protocol.types.Track
 import kotlinx.coroutines.CoroutineScope
@@ -17,11 +16,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Test
-import org.junit.runner.RunWith
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 
 /** Fake Spotify port: no Spotify SDK connection or Android Context is required. */
 private class FakeSpotifyPlaybackController : SpotifyPlaybackController {
@@ -222,7 +220,6 @@ private fun spotifyTrack(title: String, artistName: String): Track {
     )
 }
 
-@RunWith(AndroidJUnit4::class)
 class PlaybackCoordinatorTest {
 
     @Test
