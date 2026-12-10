@@ -261,6 +261,7 @@ class PlaybackCoordinatorTest {
         } finally {
             fixture.close()
         }
+        Unit
     }
 
     @Test
@@ -318,6 +319,7 @@ class PlaybackCoordinatorTest {
         } finally {
             fixture.close()
         }
+        Unit
     }
 
     @Test
