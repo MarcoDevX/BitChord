@@ -46,11 +46,11 @@ class SpotifyTrackToSongTest {
     }
 
     private fun createArtist(name: String): Artist {
-        return Artist("", "spotify:artist:artist_$name") // uri is the second parameter
+        return Artist(name, "spotify:artist:artist_$name") // uri is the second parameter
     }
 
     private fun createAlbum(name: String): Album {
-        return Album("", "spotify:album:album_$name") // uri is the second parameter
+        return Album(name, "spotify:album:album_$name") // uri is the second parameter
     }
 
     private fun createImageUri(url: String): ImageUri {
